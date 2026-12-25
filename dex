@@ -14,10 +14,14 @@ from pathlib import Path
 import teaching
 from timeline import join_takes, compile_chain, merge, read, write, require
 
-ROOT = Path(__file__).resolve().parent
+FROZEN = getattr(sys, "frozen", False)
+ROOT = Path(sys.executable if FROZEN else __file__).resolve().parent
+VERSION = json.loads((ROOT / "package.json").read_text())["version"]
 
 
 def node():
+    if FROZEN:
+        return ROOT / "node"
     if os.environ.get("DEX_NODE"):
         return os.environ["DEX_NODE"]
     root = Path(os.environ.get("NVM_DIR", Path.home() / ".nvm"))
@@ -31,6 +35,10 @@ def node():
 
 
 def build():
+    if FROZEN:
+        binary = ROOT / "Dex.app/Contents/MacOS/dex-stage"
+        require(binary.is_file(), "运行包缺少 Dex.app，请重新安装插件运行包")
+        return binary
     sources = sorted((ROOT / "native").glob("*.swift"))
     resources = ROOT / "resources"
     folder = ROOT / ".build"
@@ -63,9 +71,14 @@ def build():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("build")
-    commands.add_parser("teach", help="启动手把手示教，停止后返回宿主学习材料").add_argument("topic", nargs="?", default="")
+    commands.add_parser("status", help="检查运行包和依赖，不操作桌面")
+    commands.add_parser("mcp", help="启动 stdio MCP 服务")
+    teach = commands.add_parser("teach", help="启动手把手示教，停止后返回宿主学习材料")
+    teach.add_argument("topic", nargs="?", default="")
+    teach.add_argument("--defer-learn", action="store_true", help=argparse.SUPPRESS)
     learn = commands.add_parser("learn", help="从示教提取时间线、前后画面和口述")
     source = learn.add_mutually_exclusive_group(required=True)
     source.add_argument("id", nargs="?")
@@ -111,9 +124,28 @@ def main():
     m.add_argument("directory", type=Path)
     args = parser.parse_args()
     action = args.action
+    if action == "mcp":
+        engine = str(node())
+        os.execv(engine, [engine, str(ROOT / "bridge/mcp.mjs")])
+    if action == "status":
+        from timeline import tool
+        def present(name):
+            try:
+                return bool(tool(name))
+            except ValueError:
+                return False
+        print(json.dumps({"version": VERSION, "packaged": FROZEN, "platform": platform.machine(),
+                          "native": (ROOT / ("Dex.app" if FROZEN else ".build/Dex.app") / "Contents/MacOS/dex-stage").is_file(),
+                          "playwright": (ROOT / "node_modules/playwright-core/package.json").is_file(),
+                          "chrome": Path("/Applications/Google Chrome.app").exists(),
+                          "ffmpeg": present("ffmpeg"), "ffprobe": present("ffprobe")}))
+        return
     if action in ("teach", "learn"):
         if action == "teach":
             identifier = subprocess.check_output([build(), action, args.topic], text=True).strip()
+            # Asynchronous tool callers pick the matching inbox item before extraction.
+            if args.defer_learn:
+                return
         else:
             identifier = teaching.wait_next() if args.wait else args.id
         print(json.dumps(teaching.prepare(identifier), ensure_ascii=False))

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>分配库存</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f8;color:#122545;font:19px -apple-system,"PingFang SC",sans-serif}
+main{width:820px;margin:78px auto}
+header{display:flex;align-items:center;justify-content:space-between}
+header span{font-size:16px;color:#536883}
+h1{font-size:34px;letter-spacing:.02em}
+section{background:white;border:1px solid #d9e0ec;border-radius:20px;padding:36px 42px}
+h2{font-size:23px;margin:0 0 18px}
+p{color:#536883}
+form{display:flex;align-items:center;gap:22px;margin:40px 0}
+input,button{font:inherit;border-radius:10px;padding:12px 20px}
+input{border:1px solid #b3c4d9;width:144px}
+button{margin-left:auto;background:#354cca;color:white;border:0;cursor:pointer}
+output{display:block;color:#0a6759;background:#e4f7f1;padding:20px;border-radius:10px;font-weight:600}
+output[hidden]{display:none}
+</style>
+<main>
+<header><h1>库存分配</h1><span>教学示例　/　仓库 A</span></header>
+<section>
+<h2>云杉笔记本　·　A5</h2>
+<p>在库 12 件　−　已预留 4 件　＝　可分配 8 件</p>
+<form>
+<label for="quantity">本次申请</label>
+<input id="quantity" type="number" value="6" min="1" required>
+<span>件</span>
+<button>检查库存</button>
+</form>
+<output hidden></output>
+</section>
+</main>
+<script>
+document.querySelector('form').onsubmit=e=>{
+  e.preventDefault()
+  const n=document.querySelector('input').valueAsNumber
+  const result=document.querySelector('output')
+  result.hidden=false
+  result.textContent=n>8?'库存不足，还差 '+(n-8)+' 件':'可以分配，剩余 '+(8-n)+' 件'
+}
+</script>
+</html>

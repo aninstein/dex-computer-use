@@ -1,0 +1,47 @@
+#!/bin/sh
+# Only the runtime named by this plugin's lock file may be executed.
+set -eu
+here=$(dirname "$(/bin/realpath "$0")")
+read -r version sha < "$here/runtime.lock"
+fail() { echo "Dex: $*" >&2; exit 1; }
+[ "$(uname -sm)" = "Darwin arm64" ] && [ "$(/usr/bin/sw_vers -productVersion | cut -d. -f1)" -ge 15 ] ||
+  fail "需要 macOS 15+ 和 Apple Silicon，请在原生终端运行。"
+base=${DEX_RUNTIME_HOME:-"$HOME/Library/Application Support/DexComputerUse/runtime"}
+key="$version-arm64-$sha"
+runtime="$base/$key"
+ready() {
+  [ -x "$runtime/dex" ] && [ -x "$runtime/dex-mcp" ] && [ -x "$runtime/node" ] &&
+  [ -x "$runtime/Dex.app/Contents/MacOS/dex-stage" ] && [ -f "$runtime/bridge/mcp.mjs" ]
+}
+install_runtime() (
+  umask 077
+  mkdir -p "$base"
+  tmp=$(mktemp -d "$base/.install.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  file="$tmp/runtime.tar.gz"
+  if [ -n "${DEX_RUNTIME_ARCHIVE:-}" ]; then
+    cp "$DEX_RUNTIME_ARCHIVE" "$file"
+  else
+    echo "Dex: 正在下载 CLI 和 MCP $version …" >&2
+    /usr/bin/curl -q --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 240 -fsSL \
+      "https://github.com/aninstein/dex-computer-use/releases/download/v$version/dex-runtime-$version-macos-arm64.tar.gz" -o "$file"
+  fi
+  [ "$(/usr/bin/shasum -a 256 < "$file" | cut -d' ' -f1)" = "$sha" ] || fail "运行包 SHA-256 校验失败"
+  dest="$tmp/$key"
+  mkdir "$dest"
+  /usr/bin/tar -xzf "$file" -C "$dest"
+  /usr/bin/codesign --verify --strict "$dest/Dex.app"
+  [ "$("$dest/dex" --version)" = "$version" ] || fail "CLI 版本不匹配"
+  # Concurrent hosts can only publish complete directories on the same filesystem.
+  /bin/mv -n "$dest" "$base/" || ready
+  ready || fail "缓存不完整，请移走 $runtime 后重试"
+)
+ready || install_runtime
+if [ "${1:-}" = --install-trae ]; then
+  exec "$runtime/node" "$here/trae-ide.mjs"
+fi
+if [ "${1:-}" = mcp ]; then
+  exec "$runtime/dex-mcp"
+fi
+exec "$runtime/dex" "$@"

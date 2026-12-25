@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "dex": {
+      "type": "stdio",
+      "command": "${CLAUDE_PLUGIN_ROOT}/dex-mcp",
+      "args": []
+    }
+  }
+}

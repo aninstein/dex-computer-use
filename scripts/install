@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+root=$(dirname "$(/bin/realpath "$0")")
+[ -d "$root/plugins" ] || root=$(dirname "$root")
+plugin="$root/plugins/dex-computer-use"
+key=dex-computer-use@dex-local
+case "${1:-}" in
+  codex|claude|trae|trae-ide) "$plugin/dex" status ;;
+  *) echo "Usage: $0 codex|claude|trae|trae-ide" >&2; exit 2 ;;
+esac
+case "$1" in
+  codex)
+    codex plugin marketplace add "$root"
+    codex plugin add "$key" ;;
+  claude)
+    claude plugin marketplace add "$root"
+    claude plugin install "$key" ;;
+  trae) traecli plugin install --type local "$plugin" --yes ;;
+  trae-ide) "$plugin/dex" --install-trae ;;
+esac

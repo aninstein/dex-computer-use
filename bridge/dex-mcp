@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+here=$(dirname "$(/bin/realpath "$0")")
+exec "$here/node" "$here/bridge/mcp.mjs"

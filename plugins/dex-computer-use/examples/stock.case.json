@@ -1,0 +1,12 @@
+{
+  "title": "库存分配",
+  "fixture": "stock.html",
+  "steps": [
+    {"op":"fill","role":"spinbutton","name":"本次申请","value":"10","say":"仓库有十二件，现在申请十件，看上去足够了。","label":"申请 10 件","note":"在库数等于可用数吗？"},
+    {"op":"click","role":"button","name":"检查库存","say":"点击检查库存。系统还要扣除已经预留的四件。","label":"核对可用量","seconds":3.6},
+    {"op":"expect","role":"status","text":"库存不足，还差 2 件","say":"可分配的只有八件，比申请量少两件。","note":"12 − 4 = 8","seconds":3.4},
+    {"op":"fill","role":"spinbutton","name":"本次申请","value":"8","say":"把申请量改成八件。上一次的结果还在，要重新检查。","label":"边界值 8 件"},
+    {"op":"click","role":"button","name":"检查库存","say":"再点一次，看看刚好用完库存能否通过。","label":"重新检查","seconds":3.4},
+    {"op":"expect","role":"status","text":"可以分配，剩余 0 件","say":"这次检查通过。申请量等于可用量时，剩余为零。","note":"申请量 ≤ 可用量"}
+  ]
+}

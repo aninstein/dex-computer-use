@@ -11,7 +11,49 @@
 | 页面和原理讲解 | 魔法画板在截图、桌面或流程图上绘制指针、圈选、箭头、手绘线和说明 | 可预览、可录制的指令链 |
 | 视频制作 | ScreenCaptureKit 录屏，FFmpeg 合并多段画面、逐句语音和字幕 | H.264 MP4、SRT、原始录屏和脚本 |
 
-## 开始
+## 插件安装
+
+支持 Apple Silicon 和 macOS 15 及以上。安装插件时会预取约 50 MB 的运行包，直接注册市场则在首次启动 MCP 时下载。四个宿主共用本机缓存。包内有 `dex`、`dex-mcp`、Dex.app、Node 和 Playwright Core。无需全局安装 CLI、Python 或 Xcode。浏览器 case 需要 Google Chrome，视频合并和音频检查需要 FFmpeg 与 ffprobe。
+
+### Codex、Claude Code、TRAE
+
+从 [v0.5.0 发布页](https://github.com/aninstein/dex-computer-use/releases/tag/v0.5.0) 下载 [轻量插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.0/dex-computer-use-plugins-0.5.0.tar.gz) 和 [SHA256SUMS](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.0/SHA256SUMS)。在下载目录核验后解压，保留该目录供宿主使用。
+
+```sh
+grep '  dex-computer-use-plugins-0.5.0.tar.gz$' SHA256SUMS | shasum -a 256 -c - &&
+mkdir -p "$HOME/.dex/0.5.0" &&
+tar -xzf dex-computer-use-plugins-0.5.0.tar.gz -C "$HOME/.dex/0.5.0"
+```
+
+按所用宿主选择一行。已有源码仓库也可以直接用 `./scripts/install 宿主名`。
+
+```sh
+"$HOME/.dex/0.5.0/dex-plugins/install" codex
+"$HOME/.dex/0.5.0/dex-plugins/install" claude
+"$HOME/.dex/0.5.0/dex-plugins/install" trae
+```
+
+Codex 和 Claude Code 注册本地市场 `dex-local` 中的 `dex-computer-use`。TRAE CLI 安装本地插件。分别用 `codex mcp list`、`claude mcp list` 或 `traecli mcp list` 检查 dex。如果使用 TRAE IDE，在受信任项目根目录执行 `"$HOME/.dex/0.5.0/dex-plugins/install" trae-ide`，再在 IDE 中确认项目 MCP。它向 `.trae/mcp.json` 添加服务并写入四份项目技能，遇到同名冲突会停止。项目配置含本机路径，勿提交。
+
+### DeepSeek Harness（DSH）
+
+单独下载 [DSH 插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.0/dsh-dex-computer-use-0.5.0.tgz) 和同一份 SHA256SUMS。把 sdk 换成使用中的配置名，保留 tgz 供包管理器复装。重启该配置，在首次工具调用时自动下载运行包。
+
+```sh
+grep '  dsh-dex-computer-use-0.5.0.tgz$' SHA256SUMS | shasum -a 256 -c - &&
+dsh plugin --profile sdk add "$PWD/dsh-dex-computer-use-0.5.0.tgz"
+dsh plugin --profile sdk list
+```
+
+### 在新会话里使用
+
+> 用 Dex 先检查运行环境，然后复跑插件里的库存 case。指到输入框，圈出回执，再用魔法画板讲清为什么申请 10 件会失败，申请 8 件就能通过。先给我预览。
+
+宿主按任务读取 [示教学习](skills/dex-teach/SKILL.md)、[浏览器](skills/dex-browser/SKILL.md)、[指针与画板](skills/dex-explain/SKILL.md)、[录制合并](skills/dex-produce/SKILL.md)。Codex、Claude Code、TRAE 通过 stdio MCP 调用 `dex_computer_use`。DSH 注册同名原生工具，共用参数校验和 CLI 执行逻辑。先传 `{"op":"status"}`，再按需传 `{"op":"settings","tab":"voice"}` 或 `{"op":"check","file":"/绝对路径/lesson.json"}`。参数表见 [tool.mjs](bridge/tool.mjs)。UI 调用的 launched 仅表示进程已启动。首次录制和探索需屏幕录制权限，真实点击还需要辅助功能权限。
+
+插件从本仓库 GitHub Release 下载运行包，按插件内 runtime.lock 固定的 SHA-256 校验，检查应用签名和版本后放入 `~/Library/Application Support/DexComputerUse/runtime`。临时签名，尚未通过 Apple 公证。若 macOS 阻止启动，请保留安全设置并核对来源。可用 `DEX_RUNTIME_HOME` 设置独立缓存，或将 `DEX_RUNTIME_ARCHIVE` 设为同版运行包的本地绝对路径再运行安装器，离线也会校验。启动 MCP 超时时先单独运行插件目录下的 `./dex status` 完成下载，再重连。使用插件前请核对宿主和语音服务的数据处理范围。
+
+## 源码开发
 
 macOS 15+、Xcode Command Line Tools、Python 3.10+。合成与旁白时长检查需要 FFmpeg 和 ffprobe。浏览器 case 另需 Node.js 20+、npm 和 Google Chrome。首次录制和探索需要系统屏幕录制权限，真实点击还需要辅助功能权限。
 
@@ -49,7 +91,7 @@ open output/cache-01/final.mp4
 
 ## 手把手教 AI
 
-在已启用插件的宿主中说「用 dex-teach 学我检查库存。我演示一遍，你看完录屏和口述后沉淀成技能」。宿主运行 `./dex teach "检查库存"`，等待本次示教结束并自动取得学习材料。也可以从设置、菜单栏或悬浮球右键选择「手把手教 AI」。
+在已启用插件的宿主中说「用 dex-teach 学我检查库存。我演示一遍，你看完录屏和口述后沉淀成技能」。宿主先查看 inbox，再调用 teach，示教结束后按新待办 ID 调用 learn。直接运行 CLI 时，`./dex teach "检查库存"` 会等待示教结束并返回学习材料。也可以从设置、菜单栏或悬浮球右键选择「手把手教 AI」。
 
 1. 确认主题和语音来源，隐藏无关及敏感内容，点「开始示教」。允许屏幕录制和麦克风，较旧系统还可能需要语音识别权限。启动失败或中途锁屏会中断示教。
 2. 看到紫色状态条就可以开始演示。Dex 持续录制整个主屏、系统指针和麦克风原声，同步显示计时和讲解文字。点击、滚动和前台应用切换作为定位线索。键盘只检查距上次操作的时间，不记录键值或输入内容。连续 10 秒没有鼠标操作、键盘操作和新增转写文字时自动结束，最后 3 秒显示倒计时。移动鼠标、点击、滚动、按键或出现新的听写文字都能重新计时。音量变化和重复听写不会延长录制。画面仍可能包含输入的敏感信息。
@@ -81,19 +123,6 @@ open output/cache-01/final.mp4
 - 右键点击悬浮球，选择「Live 页面识别」，确认预览图中没有敏感信息后再发送。每次只识别一张主屏截图。取消时不发送。
 - 在 CLI 中，只有明确授权在线识别该图片后才使用 `./dex recognize output/before/page.png --online`。该命令直接发送指定 PNG/JPEG 的缩放副本，返回只读的 model 和 observation。没有连续视频上传。服务端协议参见 [Realtime 图片输入和文本输出](https://developers.openai.com/api/docs/guides/realtime-conversations)。
 - 常规 explore、preview、record、produce 不会调用模型。识别结果可能出错，不得将返回文本直接当成指令链执行。
-
-### 安装本地插件
-
-用干净的源码目录注册插件，避免将工作素材加入插件缓存。也可直接使用上面的 CLI。
-
-```sh
-codex plugin marketplace add "$PWD"
-codex plugin add dex-computer-use@dex-local
-```
-
-在新会话中调用 [dex-teach](skills/dex-teach/SKILL.md)、[dex-explain](skills/dex-explain/SKILL.md)、[dex-browser](skills/dex-browser/SKILL.md) 和 [dex-produce](skills/dex-produce/SKILL.md)。浏览器依赖需在实际运行的插件根目录安装。示例提示词如下。
-
-> 用 Dex 复跑库存 case，确认申请 10 件和 8 件的不同结果。指到输入框，圈出回执，再用魔法画板讲清为什么等于上限也能通过。合成字幕版视频。
 
 ## 从探索到交付
 
@@ -160,6 +189,11 @@ record 只录制。produce 连续执行 record 和 merge。merge 读取录制目
 ```sh
 ./dex record examples/cache.json output/raw
 ./dex merge output/raw
+```
+
+## 测试与打包
+
+```sh
 python3 -m unittest discover -s tests -v
 bash tests/web.sh
 bash tests/settings.sh
@@ -168,6 +202,8 @@ bash tests/settings.sh
 `bash tests/teaching.sh` 在已解锁、允许录屏、已安装普通话听写的 macOS 26+ 录制独立的库存示例窗口，用系统合成语音测试本机转写和证据提取。该测试不使用物理麦克风或整个桌面。
 
 另有显式真机测试 `bash tests/desktop.sh`，会在主屏运行两个临时测试应用、录屏、点击测试按钮、切换应用并验证旧截图被拒绝。只在允许操作的空闲桌面运行。
+
+构建发布包需 Apple Silicon、Xcode Command Line Tools、Homebrew Python 3.13、PyInstaller 6.16、Node 20+ 和 Homebrew 的 openssl@3、expat、mpdecimal、xz。依次执行 `npm ci --ignore-scripts`、`scripts/runtime.sh`、`python3 scripts/plugins.py`、`node tests/plugins.mjs --hosts`。脚本会更新 runtime.lock 和插件目录，产物位于 output/release。每次发布使用新版本，提交同步后的文件并将同一次构建的三个包和校验清单附到对应 GitHub Release。不要覆盖已发布的运行包。
 
 ## 指针和画板的复用
 

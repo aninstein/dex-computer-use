@@ -9,3 +9,5 @@ On 2026-12-25 Dex integrated the OpenSkydive configuration window, menu, task hi
 - The native screen border effect adapts [EdgeGlow](https://github.com/xieren58/EdgeGlow). See [EdgeGlow MIT](docs/licenses/EdgeGlow-LICENSE).
 
 On 2026-12-25, Dex adapted OpenSkydive StreamingVoice.swift and TurnAudio.swift from the revision above for continuous teaching, a shared microphone track and timed transcription.
+
+On 2026-12-25, Dex adapted the plugin manifests, DSH registration, stdio protocol handling and host installation checks from the same OpenSkydive revision for a downloadable Dex runtime. Binary distributions include the notices for Node.js, Playwright Core, Python, PyInstaller and supporting libraries under licenses/. The matching Dex source and build scripts are in the corresponding Git tag.

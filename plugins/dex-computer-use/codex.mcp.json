@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "dex": {
+      "type": "stdio",
+      "command": "./dex-mcp",
+      "args": [],
+      "cwd": "."
+    }
+  }
+}
