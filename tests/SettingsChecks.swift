@@ -37,10 +37,21 @@ import AppKit
     let console = Console(.display, preferences: defaults)
     console.start()
     console.showSettings()
+    precondition(SettingsTab.allCases.map(\.title) == ["任务日志", "模型管理", "屏幕画板", "设置"])
+    for alias in ["live", "models", "recommendations"] {
+      precondition(SettingsTab(destination: alias) == .live)
+    }
+    for alias in ["board", "appearance"] {
+      precondition(SettingsTab(destination: alias) == .board)
+    }
     for tab in SettingsTab.allCases {
       console.tab = tab
       try await snapshot(console.window!, root, tab.rawValue)
     }
+    console.window!.setContentSize(NSSize(width: 800, height: 620))
+    console.tab = .board
+    try await snapshot(console.window!, root, "compact-board")
+    console.window!.setContentSize(NSSize(width: 1180, height: 780))
     precondition(Brand.light.isValid && Brand.dark.isValid && Brand.menu.isValid)
     precondition(Brand.frame(dark: false, elapsed: 0) !== Brand.light)
     precondition(Brand.frame(dark: true, elapsed: 0) !== Brand.dark)
@@ -185,7 +196,7 @@ import AppKit
     console.prefs.grid = false
     console.prefs.captions = false
     console.prefs.model = .mini
-    console.tab = .display
+    console.tab = .board
     console.save()
     let saved = try Preferences.load()
     precondition(saved == console.prefs && abs(console.panel!.alphaValue - 0.61) < 0.001)

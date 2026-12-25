@@ -17,31 +17,31 @@
 
 ### Codex、Claude Code、TRAE
 
-从 [v0.5.0 发布页](https://github.com/aninstein/dex-computer-use/releases/tag/v0.5.0) 下载 [轻量插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.0/dex-computer-use-plugins-0.5.0.tar.gz) 和 [SHA256SUMS](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.0/SHA256SUMS)。在下载目录核验后解压，保留该目录供宿主使用。
+从 [v0.5.1 发布页](https://github.com/aninstein/dex-computer-use/releases/tag/v0.5.1) 下载 [轻量插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.1/dex-computer-use-plugins-0.5.1.tar.gz) 和 [SHA256SUMS](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.1/SHA256SUMS)。在下载目录核验后解压，保留该目录供宿主使用。
 
 ```sh
-grep '  dex-computer-use-plugins-0.5.0.tar.gz$' SHA256SUMS | shasum -a 256 -c - &&
-mkdir -p "$HOME/.dex/0.5.0" &&
-tar -xzf dex-computer-use-plugins-0.5.0.tar.gz -C "$HOME/.dex/0.5.0"
+grep '  dex-computer-use-plugins-0.5.1.tar.gz$' SHA256SUMS | shasum -a 256 -c - &&
+mkdir -p "$HOME/.dex/0.5.1" &&
+tar -xzf dex-computer-use-plugins-0.5.1.tar.gz -C "$HOME/.dex/0.5.1"
 ```
 
 按所用宿主选择一行。已有源码仓库也可以直接用 `./scripts/install 宿主名`。
 
 ```sh
-"$HOME/.dex/0.5.0/dex-plugins/install" codex
-"$HOME/.dex/0.5.0/dex-plugins/install" claude
-"$HOME/.dex/0.5.0/dex-plugins/install" trae
+"$HOME/.dex/0.5.1/dex-plugins/install" codex
+"$HOME/.dex/0.5.1/dex-plugins/install" claude
+"$HOME/.dex/0.5.1/dex-plugins/install" trae
 ```
 
-Codex 和 Claude Code 注册本地市场 `dex-local` 中的 `dex-computer-use`。TRAE CLI 安装本地插件。分别用 `codex mcp list`、`claude mcp list` 或 `traecli mcp list` 检查 dex。如果使用 TRAE IDE，在受信任项目根目录执行 `"$HOME/.dex/0.5.0/dex-plugins/install" trae-ide`，再在 IDE 中确认项目 MCP。它向 `.trae/mcp.json` 添加服务并写入四份项目技能，遇到同名冲突会停止。项目配置含本机路径，勿提交。
+Codex 和 Claude Code 注册本地市场 `dex-local` 中的 `dex-computer-use`。TRAE CLI 安装本地插件。分别用 `codex mcp list`、`claude mcp list` 或 `traecli mcp list` 检查 dex。如果使用 TRAE IDE，在受信任项目根目录执行 `"$HOME/.dex/0.5.1/dex-plugins/install" trae-ide`，再在 IDE 中确认项目 MCP。它向 `.trae/mcp.json` 添加服务并写入四份项目技能，遇到同名冲突会停止。项目配置含本机路径，勿提交。
 
 ### DeepSeek Harness（DSH）
 
-单独下载 [DSH 插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.0/dsh-dex-computer-use-0.5.0.tgz) 和同一份 SHA256SUMS。把 sdk 换成使用中的配置名，保留 tgz 供包管理器复装。重启该配置，在首次工具调用时自动下载运行包。
+单独下载 [DSH 插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.1/dsh-dex-computer-use-0.5.1.tgz) 和同一份 SHA256SUMS。把 sdk 换成使用中的配置名，保留 tgz 供包管理器复装。重启该配置，在首次工具调用时自动下载运行包。
 
 ```sh
-grep '  dsh-dex-computer-use-0.5.0.tgz$' SHA256SUMS | shasum -a 256 -c - &&
-dsh plugin --profile sdk add "$PWD/dsh-dex-computer-use-0.5.0.tgz"
+grep '  dsh-dex-computer-use-0.5.1.tgz$' SHA256SUMS | shasum -a 256 -c - &&
+dsh plugin --profile sdk add "$PWD/dsh-dex-computer-use-0.5.1.tgz"
 dsh plugin --profile sdk list
 ```
 
@@ -74,16 +74,15 @@ open output/cache-01/final.mp4
 ./dex settings              # 桌面显示、快捷键、跑马灯、语音、画板和权限
 ./dex settings voice        # 语音转文字、回复朗读
 ./dex settings permissions  # 辅助功能、屏幕录制、麦克风、语音识别
-./dex settings live         # 可选的在线页面识别
-./dex settings models       # 推荐列表和官方链接
-./dex settings appearance   # 指针、字幕、说明与透明度预览
+./dex settings models       # 模型管理，包含 Live 识别配置、模型推荐和官方链接
+./dex settings board        # 屏幕画板，包含屏幕外观预览、指针、字幕和悬浮说明
 ./dex settings tasks        # 任务日志
 ./dex float                 # 只打开常驻悬浮球
 ./dex board                 # 直接打开可编辑的透明画板
 ./dex config                # 读取讲解外观和已选模型，不含密钥
 ```
 
-以上桌面入口任选其一。已打开 Dex 时从菜单栏或球的右键菜单切换。紫色专用于手把手示教。预览、成片录制、画板和识别使用绿色。预览时点球暂停或继续，录制时点停止按钮中止当次录制。录制整个主屏前可隐藏浮窗。讲解外观保存后下次预览或录制生效，关闭画面字幕仍会生成 SRT。原生偏好由 macOS 保存，脚本外观和 Live 选项保存在 `~/Library/Application Support/DexComputerUse/settings.json`，任务和台词记录保存在同目录的 `tasks/`。
+旧命令 `settings live` 和 `settings appearance` 仍可用，分别打开「模型管理」和「屏幕画板」。已打开 Dex 时从菜单栏或球的右键菜单切换。紫色专用于手把手示教。预览、成片录制、画板和识别使用绿色。预览时点球暂停或继续，录制时点停止按钮中止当次录制。录制整个主屏前可隐藏浮窗。屏幕外观保存后下次预览或录制生效，关闭画面字幕仍会生成 SRT。原生偏好由 macOS 保存，脚本外观和 Live 选项保存在 `~/Library/Application Support/DexComputerUse/settings.json`，任务和台词记录保存在同目录的 `tasks/`。
 
 本机听写使用 macOS 已有的语音能力。语音转文字、回复朗读可独立选择本机、豆包或 MOSS。选择云端后会把录音或朗读文本发给对应服务，可能产生费用。语音服务密钥存放在登录钥匙串。画板云端旁白另有开关。普通录屏仍使用指令链中明确提供的旁白。
 

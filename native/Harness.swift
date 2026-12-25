@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SideMenu: View {
   @ObservedObject var model: Console
-  @State private var hoveredSection: String?
+  @State private var hoveredSection: SettingsTab?
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.colorSchemeContrast) private var contrast
@@ -24,12 +24,7 @@ struct SideMenu: View {
           .frame(width: 30, height: 30).contentShape(Rectangle())
         }.help(screenTitle + "  ⌃⌘F").accessibilityLabel(screenTitle)
       }.padding(.leading, 8).padding(.bottom, 16)
-      nav("tasks", "任务日志", "list.bullet.rectangle")
-      nav("models", "模型管理", "cube")
-      nav("recommendations", "模型推荐", "list.star")
-      nav("board", "屏幕画板", "pencil.and.scribble")
-      nav("appearance", "讲解外观", "cursorarrow.rays")
-      nav("settings", "设置", "gearshape")
+      ForEach(SettingsTab.allCases, id: \.self) { tab in nav(tab) }
       Spacer()
     }.font(.system(size: 14)).buttonStyle(.plain).padding(12).padding(.top, 14)
       .frame(width: model.compact ? 70 : 208)
@@ -43,31 +38,31 @@ struct SideMenu: View {
         }
       }
   }
-  func nav(_ key: String, _ text: String, _ icon: String) -> some View {
+  func nav(_ tab: SettingsTab) -> some View {
     Button {
-
-      model.section = key
+      model.tab = tab
+      model.refreshJobs()
       model.status = ""
     } label: {
       HStack(spacing: 11) {
-        Image(systemName: icon).frame(width: 19)
+        Image(systemName: tab.icon).frame(width: 19)
         if !model.compact {
-          Text(text)
+          Text(tab.title)
           Spacer()
         }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 38)
-        .foregroundStyle(model.section == key ? Color.white : Color.primary)
+        .foregroundStyle(model.tab == tab ? Color.white : Color.primary)
         .background {
-          if model.section == key {
+          if model.tab == tab {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
               .fill(lime.gradient).shadow(color: lime.opacity(0.16), radius: 4, y: 2)
-          } else if hoveredSection == key {
+          } else if hoveredSection == tab {
             RoundedRectangle(cornerRadius: 11, style: .continuous).fill(rule)
           }
         }.contentShape(Rectangle())
-    }.help(text).accessibilityLabel(text)
+    }.help(tab.title).accessibilityLabel(tab.title)
       .onHover { inside in
-        if inside { hoveredSection = key } else if hoveredSection == key { hoveredSection = nil }
+        if inside { hoveredSection = tab } else if hoveredSection == tab { hoveredSection = nil }
       }
   }
 }
@@ -86,7 +81,8 @@ struct HarnessView: View {
             switch model.tab {
             case .board: boardPage
             case .display: settings
-            default: SettingsView(state: model)
+            case .live: ModelSettings(state: model)
+            case .tasks: EmptyView()
             }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
         }
@@ -124,6 +120,7 @@ struct HarnessView: View {
         }
         InkPreferences(model: model)
       }.configurationGroup()
+      AppearanceSettings(state: model)
       setting("camera", "截图保存位置", "图片 / Dex · PNG 格式，保存当前屏幕和画板内容。", tint: .blue) {
         Button("打开文件夹") {
           let dir = InkSettings.file(UUID()).deletingLastPathComponent()
@@ -179,9 +176,9 @@ struct HarnessView: View {
         }
         Divider().padding(.leading, 66)
         setting("pencil.and.scribble", "屏幕画板", "空白处默认穿透。点左上角 × 关闭画板和旁白。") {
+          Button("画板设置") { model.tab = .board }
           Button("打开画板") { model.showInk(InkPlan("open")) }
         }
-        InkPreferences(model: model)
       }.configurationGroup()
       Text("权限与数据").font(.headline).padding(.top, 12)
       VStack(spacing: 0) {
@@ -253,7 +250,7 @@ struct Board: View {
   var body: some View {
     HStack(spacing: 0) {
       SideMenu(model: model)
-      HarnessView(model: model).id(model.section)
+      HarnessView(model: model).id(model.tab)
     }.frame(
       minWidth: 800, idealWidth: 1180, maxWidth: .infinity, minHeight: 620, idealHeight: 780,
       maxHeight: .infinity

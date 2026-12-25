@@ -2,18 +2,35 @@ import AppKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-  case display = "settings"
+  case tasks
   case live = "models"
-  case models = "recommendations"
-  case tasks, board, appearance
+  case board
+  case display = "settings"
+
+  init(destination: String) {
+    // Earlier plugins used separate commands for the two embedded sections.
+    switch destination {
+    case "live", "recommendations": self = .live
+    case "appearance": self = .board
+    default: self = SettingsTab(rawValue: destination) ?? .display
+    }
+  }
+
+  var icon: String {
+    switch self {
+    case .tasks: "list.bullet.rectangle"
+    case .live: "cube"
+    case .board: "pencil.and.scribble"
+    case .display: "gearshape"
+    }
+  }
+
   var title: String {
     switch self {
     case .display: "设置"
     case .live: "模型管理"
-    case .models: "模型推荐"
     case .tasks: "任务日志"
     case .board: "屏幕画板"
-    case .appearance: "讲解外观"
     }
   }
 }
@@ -59,13 +76,6 @@ enum SettingsTab: String, CaseIterable {
   @Published var compact = false
   @Published var fullScreen = false
   @Published var taskAnimating = false
-  var section: String {
-    get { tab.rawValue }
-    set {
-      tab = SettingsTab(rawValue: newValue) ?? .display
-      refreshJobs()
-    }
-  }
   var boardPath: String { Preferences.location.deletingLastPathComponent().path }
   private var timer: Timer?
   private var visibleJob: String?
@@ -438,33 +448,41 @@ private struct Sample: NSViewRepresentable {
   }
 }
 
-struct SettingsView: View {
+private struct SaveSettings: View {
   @ObservedObject var state: Console
   var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      switch state.tab {
-      case .appearance: appearance
-      case .live: live
-      case .models: recommendations
-      default: EmptyView()
-      }
-      if state.tab != .models {
-        HStack {
-          Spacer()
-          Button("保存设置", action: state.save).buttonStyle(.borderedProminent).controlSize(.large)
-            .keyboardShortcut("s")
-        }
-      }
-    }.padding(18).configurationGroup()
+    Button("保存设置", action: state.save).buttonStyle(.borderedProminent).controlSize(.large)
+      .keyboardShortcut("s")
       .onChange(of: state.prefs) { state.status = "" }
       .onChange(of: state.draftKey) { if !state.draftKey.isEmpty { state.status = "" } }
   }
-  var appearance: some View {
-    VStack(spacing: 15) {
-      Sample(prefs: state.prefs).frame(width: 448, height: 252)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.22)))
-        .frame(maxWidth: .infinity)
+}
+
+struct AppearanceSettings: View {
+  @ObservedObject var state: Console
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 24) {
+        preview
+        controls.frame(minWidth: 370)
+      }
+      VStack(spacing: 18) {
+        preview
+        controls
+      }
+    }.padding(18).configurationGroup()
+  }
+
+  private var preview: some View {
+    Sample(prefs: state.prefs).frame(width: 448, height: 252)
+      .clipShape(RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.22)))
+  }
+
+  private var controls: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("屏幕外观").font(.headline)
       HStack {
         Toggle("画板点阵", isOn: $state.prefs.grid)
         Spacer()
@@ -489,17 +507,39 @@ struct SettingsView: View {
         Text("悬浮说明位置")
         Picker("", selection: $state.prefs.corner) {
           ForEach(Corner.allCases) { Text($0.title).tag($0) }
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 245)
-        Spacer()
+        }.labelsHidden().pickerStyle(.segmented)
+      }
+      HStack {
         Button("恢复外观") {
           let model = state.prefs.model
           state.prefs = Preferences()
           state.prefs.model = model
         }
+        Spacer()
+        SaveSettings(state: state)
       }
     }
   }
-  var live: some View {
+}
+
+struct ModelSettings: View {
+  @ObservedObject var state: Console
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      live
+      HStack {
+        Spacer()
+        SaveSettings(state: state)
+      }
+    }.padding(18).configurationGroup()
+    VStack(alignment: .leading, spacing: 12) {
+      Text("模型推荐").font(.headline)
+      recommendations
+    }.padding(18).configurationGroup()
+  }
+
+  private var live: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Live 页面识别").font(.headline)
       Text("只读取你指定的页面截图。指针移动和点击由宿主决定。").foregroundStyle(.secondary)
@@ -533,15 +573,13 @@ struct SettingsView: View {
       Text("保存后，右键点击悬浮球，选择「Live 页面识别」，预览主屏截图并确认发送。普通预览和录屏不会调用在线模型。")
         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       if !state.summary.isEmpty {
-        ScrollView {
-          Text(state.summary).textSelection(.enabled).frame(
-            maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12).background(.background, in: RoundedRectangle(cornerRadius: 10))
+        Text(state.summary).textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12).background(.background, in: RoundedRectangle(cornerRadius: 10))
       }
     }
   }
-  var recommendations: some View {
+  private var recommendations: some View {
     VStack(alignment: .leading, spacing: 18) {
       Text("支持页面截图输入、文字输出的在线实时模型").foregroundStyle(.secondary)
       ForEach(LiveModel.allCases) { model in

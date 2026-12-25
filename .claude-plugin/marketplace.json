@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "dex-computer-use",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "description": "Host-directed macOS walkthroughs with a configurable pointer, floating controls and optional online page recognition.",
       "source": "./plugins/dex-computer-use"
     }

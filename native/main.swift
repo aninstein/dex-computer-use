@@ -192,11 +192,8 @@ Task { @MainActor in
     }
     guard args.count >= 3 else { throw Failure("请从 dex 启动") }
     if ["settings", "float", "board", "teach"].contains(args[1]) {
-      let tabs: [String: SettingsTab] = [
-        "display": .display, "live": .live, "models": .models, "tasks": .tasks,
-        "appearance": .appearance, "board": .board,
-      ]
-      let state = Console(tabs[args[2]] ?? .display, preferences: try Preferences.load())
+      let destination = args[1] == "settings" ? SettingsTab(destination: args[2]) : .display
+      let state = Console(destination, preferences: try Preferences.load())
       console = state
       let menu = NSMenu()
       let applicationMenu = NSMenu()
