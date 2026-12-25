@@ -22,7 +22,7 @@ macOS 15+、Xcode Command Line Tools、Python 3.10+。合成与旁白时长检�
 open output/cache-01/final.mp4
 ```
 
-首次启动自动编译 Swift。预览时可听已有旁白。录制时不采集麦克风、系统声音或系统鼠标，旁白在合成时加入。没有 audio 的示例为字幕版。按住 Esc 或在终端按 Ctrl+C 退出，未完整录制的目录不会自动合成。
+首次启动自动编译 Swift。预览时可听已有旁白。普通成片录制不采集麦克风、系统声音或系统鼠标，旁白在合成时加入。没有 audio 的示例为字幕版。按住 Esc 或在终端按 Ctrl+C 退出，未完整录制的目录不会自动合成。
 
 ## OpenSkydive 原生界面
 
@@ -41,11 +41,36 @@ open output/cache-01/final.mp4
 ./dex config                # 读取讲解外观和已选模型，不含密钥
 ```
 
-以上桌面入口任选其一。已打开 Dex 时从菜单栏或球的右键菜单切换。预览期间状态条为紫色，点球暂停或继续。录制期间为绿色，停止按钮会中止当次录制。录制整个主屏前可隐藏浮窗。讲解外观保存后下次预览或录制生效，关闭画面字幕仍会生成 SRT。原生偏好由 macOS 保存，脚本外观和 Live 选项保存在 `~/Library/Application Support/DexComputerUse/settings.json`，任务和台词记录保存在同目录的 `tasks/`。
+以上桌面入口任选其一。已打开 Dex 时从菜单栏或球的右键菜单切换。紫色专用于手把手示教。预览、成片录制、画板和识别使用绿色。预览时点球暂停或继续，录制时点停止按钮中止当次录制。录制整个主屏前可隐藏浮窗。讲解外观保存后下次预览或录制生效，关闭画面字幕仍会生成 SRT。原生偏好由 macOS 保存，脚本外观和 Live 选项保存在 `~/Library/Application Support/DexComputerUse/settings.json`，任务和台词记录保存在同目录的 `tasks/`。
 
 本机听写使用 macOS 已有的语音能力。语音转文字、回复朗读可独立选择本机、豆包或 MOSS。选择云端后会把录音或朗读文本发给对应服务，可能产生费用。语音服务密钥存放在登录钥匙串。画板云端旁白另有开关。普通录屏仍使用指令链中明确提供的旁白。
 
 浮窗中的文字和听写指令提交后进入本机任务日志，可在处理前撤回。Dex 不在后台启动模型。让当前宿主使用 dex-explain 读取 `./dex inbox`，核对范围后执行，再用 `./dex complete <id> "结果"` 回填。任务记录可能含个人信息，请勿输入密码和密钥。
+
+## 手把手教 AI
+
+在已启用插件的宿主中说「用 dex-teach 学我检查库存。我演示一遍，你看完录屏和口述后沉淀成技能」。宿主运行 `./dex teach "检查库存"`，等待本次示教结束并自动取得学习材料。也可以从设置、菜单栏或悬浮球右键选择「手把手教 AI」。
+
+1. 确认主题和语音来源，隐藏无关及敏感内容，点「开始示教」。允许屏幕录制和麦克风，较旧系统还可能需要语音识别权限。启动失败或中途锁屏会中断示教。
+2. 看到紫色状态条就可以开始演示。Dex 持续录制整个主屏、系统指针和麦克风原声，同步显示计时和讲解文字。点击、滚动和前台应用切换作为定位线索，不采集键盘输入事件。正常操作和停顿不会结束会话。画面仍可能包含输入的敏感信息。
+3. 点红色停止按钮，等待最后一句转写和视频保存。默认使用 macOS 本机普通话听写，支持边说边修订。选择豆包或 MOSS 时分句上传音频，文字在服务返回后出现。示教不调用 Live 页面识别，不录系统声音。
+4. 当前宿主通过 [dex-teach](skills/dex-teach/SKILL.md) 阅读时间线并检查操作前后画面，提炼参数、判断规则、步骤、结果检查和异常恢复方法。材料仅保存在本机，使用联网宿主时请先核实数据范围。没有连接宿主时，材料留在任务日志等待学习。可在那里查看文件或撤回待办。撤回不会删除原始文件。
+5. 下次让宿主「用之前学过的库存检查技能复刻」，宿主通过 `./dex learned` 查找并读取对应的 SKILL.md，在当前页面重新定位。保存的技能标记为待复跑，复跑结果要独立核对。
+
+### 宿主交接
+
+```sh
+./dex teach "检查库存"             # 宿主发起，停止后返回证据路径
+./dex learn --wait                # 或在用户从浮窗开始前等待下一场
+./dex inbox                       # 查找已结束的 teach 待办
+./dex learn "$id"                 # 取回该次示教的学习材料
+./dex remember "$id" recipe.json  # 保存宿主提炼的技能并回填日志
+./dex learned                     # 查看技能库
+```
+
+示教目录为 `~/Library/Application Support/DexComputerUse/lessons/<ID>/`。screen.mp4、voice.caf 分别保存画面与原声，session.json 记录音频起点相对视频的偏移。live.json 存当前听写，transcript.json 和 events.json 记录分句与动作的毫秒时间线。提取证据需要 FFmpeg 和 ffprobe。evidence/ 下的 timeline.json、speech.srt 和最多 96 张采样画面可供宿主阅读，长流程需要回看原始视频。提取与保存均不启动额外模型。
+
+技能保存在同级 `learned/<名称及编号>/` 下的 SKILL.md 和 recipe.json，插件升级时保留。由 dex-teach 按需读取，不修改其他插件或全局 Skill。手动清理时请同时核对任务日志、录屏、文字、音频和已生成的技能。
 
 ### 可选的 Live 页面识别
 
@@ -66,7 +91,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add dex-computer-use@dex-local
 ```
 
-在新会话中调用 [dex-explain](skills/dex-explain/SKILL.md)、[dex-browser](skills/dex-browser/SKILL.md) 和 [dex-produce](skills/dex-produce/SKILL.md)。浏览器依赖需在实际运行的插件根目录安装。示例提示词如下。
+在新会话中调用 [dex-teach](skills/dex-teach/SKILL.md)、[dex-explain](skills/dex-explain/SKILL.md)、[dex-browser](skills/dex-browser/SKILL.md) 和 [dex-produce](skills/dex-produce/SKILL.md)。浏览器依赖需在实际运行的插件根目录安装。示例提示词如下。
 
 > 用 Dex 复跑库存 case，确认申请 10 件和 8 件的不同结果。指到输入框，圈出回执，再用魔法画板讲清为什么等于上限也能通过。合成字幕版视频。
 
@@ -139,6 +164,8 @@ python3 -m unittest discover -s tests -v
 bash tests/web.sh
 bash tests/settings.sh
 ```
+
+`bash tests/teaching.sh` 在已解锁、允许录屏、已安装普通话听写的 macOS 26+ 录制独立的库存示例窗口，用系统合成语音测试本机转写和证据提取。该测试不使用物理麦克风或整个桌面。
 
 另有显式真机测试 `bash tests/desktop.sh`，会在主屏运行两个临时测试应用、录屏、点击测试按钮、切换应用并验证旧截图被拒绝。只在允许操作的空闲桌面运行。
 

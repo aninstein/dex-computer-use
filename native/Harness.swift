@@ -164,6 +164,11 @@ struct HarnessView: View {
           ShortcutPicker(shortcut: model.shortcut)
         }
         Divider().padding(.leading, 66)
+        setting("person.fill.viewfinder", "手把手教 AI", "录制主屏与麦克风，同步生成讲解文字，结束后由宿主提炼技能。", tint: .purple)
+        {
+          Button(model.teaching == nil ? "开始示教…" : "结束示教") { model.toggleTeaching() }
+        }
+        Divider().padding(.leading, 66)
         setting("waveform", "语音来源", "浮窗听写和回复朗读可分别选择语音来源。", tint: .teal) {
           Button("语音设置") { model.speechSettings = true }
         }

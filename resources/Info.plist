@@ -15,14 +15,14 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.0</string>
+	<string>0.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>点击麦克风录入指令。默认本机听写，选择云端听写后再次点击会上传本次录音。</string>
+	<string>示教时持续保存原声。默认本机听写。选择云端听写后，示教会分句上传录音，普通指令需再次点击才上传。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>使用本机语音识别，把你的指令转成桌面任务。</string>
+	<string>使用本机语音识别听写指令和示教解说。</string>
 </dict>
 </plist>

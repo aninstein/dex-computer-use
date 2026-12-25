@@ -177,7 +177,7 @@ Task { @MainActor in
     }
     if args[1] == "inbox" {
       let requests = Journal.list().filter { $0.state == "queued" }.map {
-        ["id": $0.id, "text": $0.goal]
+        ["id": $0.id, "text": $0.goal, "mode": $0.mode]
       }
       print(String(decoding: try JSONSerialization.data(withJSONObject: requests), as: UTF8.self))
       exit(0)
@@ -186,8 +186,12 @@ Task { @MainActor in
       try Journal.complete(args[2], args[3])
       exit(0)
     }
+    if args[1] == "learned", args.count == 4 {
+      try Journal.complete(args[2], "已保存技能 " + args[3] + "，待复跑验证", lesson: args[3])
+      exit(0)
+    }
     guard args.count >= 3 else { throw Failure("请从 dex 启动") }
-    if ["settings", "float", "board"].contains(args[1]) {
+    if ["settings", "float", "board", "teach"].contains(args[1]) {
       let tabs: [String: SettingsTab] = [
         "display": .display, "live": .live, "models": .models, "tasks": .tasks,
         "appearance": .appearance, "board": .board,
@@ -208,6 +212,11 @@ Task { @MainActor in
       menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit
       NSApp.mainMenu = menu
       state.start()
+      if args[1] == "teach" {
+        guard let id = try await state.teach(args[2], showHistory: false) else { exit(2) }
+        print(id)
+        exit(0)
+      }
       if args[1] == "board" {
         let plan =
           args[2].isEmpty

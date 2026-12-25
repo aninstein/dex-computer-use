@@ -326,6 +326,11 @@ private struct TaskLogDetail: View {
                 Text(job.label).fontWeight(.medium)
                 if let time=job.duration {Text("·  "+time).foregroundStyle(.secondary).monospacedDigit()}
                 Spacer()
+                if job.mode=="teach" {
+                    Button("示教材料"){
+                      NSWorkspace.shared.open(TeachingSession.folder.appendingPathComponent(job.id))
+                    }
+                }
                 if job.state=="queued" {Button("撤回"){model.withdraw(job.id)}}
                 Button {
                     NSPasteboard.general.clearContents()

@@ -103,4 +103,5 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(compat["name"], manifest["name"])
         self.assertEqual(compat["version"], manifest["version"])
         self.assertEqual(compat["interface"], manifest["extensions"]["com.openai"]["interface"])
-        self.assertEqual(len(list((ROOT / "skills").glob("*/SKILL.md"))), 3)
+        self.assertEqual({p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")},
+                         {"dex-browser", "dex-explain", "dex-produce", "dex-teach"})

@@ -29,11 +29,27 @@ struct Journal {
     var run = Journal(goal: text, mode: "inbox", limit: 1)
     try run.update("等待宿主读取，尚未执行", step: 0, state: "queued")
   }
-  static func complete(_ id: String, _ result: String, cancelled: Bool = false) throws {
+  static func complete(
+    _ id: String, _ result: String, cancelled: Bool = false, lesson: String? = nil
+  ) throws {
     guard UUID(uuidString: id) != nil,
       var item = try JSONSerialization.jsonObject(with: Data(contentsOf: path(id))) as? JSON,
       item["state"] as? String == "queued"
     else { throw Failure("没有待处理的指令") }
+    if !cancelled, item["mode"] as? String == "teach" {
+      guard let lesson, lesson.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil else {
+        throw Failure("请使用 dex remember 保存示教技能")
+      }
+      let folder = Preferences.location.deletingLastPathComponent().appendingPathComponent(
+        "learned"
+      ).appendingPathComponent(lesson)
+      guard
+        let recipe = try JSONSerialization.jsonObject(
+          with: Data(contentsOf: folder.appendingPathComponent("recipe.json"))) as? JSON,
+        recipe["lesson"] as? String == id,
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("SKILL.md").path)
+      else { throw Failure("找不到对应技能") }
+    }
     item["state"] = cancelled ? "cancelled" : "done"
     guard !result.isEmpty, result.count <= 4000 else { throw Failure("请填写 1 至 4000 字的宿主结果") }
     item["result"] = result
@@ -79,7 +95,7 @@ struct Journal {
       "pid": getpid(), "id": id, "goal": goal, "mode": mode, "kind": mode, "model": "Dex",
       "until": "", "state": state,
       "limit": limit, "completed": step, "result": text, "created": created, "trace": trace,
-      "sourceAgent": mode == "inbox" ? "桌面浮窗" : "Dex",
+      "sourceAgent": mode == "teach" ? "手把手示教" : mode == "inbox" ? "桌面浮窗" : "Dex",
     ]
     if ended {
       item["ended"] = now

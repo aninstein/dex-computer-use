@@ -175,10 +175,16 @@ final class Recorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
     if let error = lock.withLock({ problem }) { throw error }
   }
 
-  @MainActor func start(_ panel: NSPanel, desktop: Bool, url: URL) async throws -> Double {
+  @MainActor func start(_ panel: NSPanel, desktop: Bool, url: URL, teaching: Bool = false)
+    async throws -> Double
+  {
     let (content, screen) = try await display()
     let filter: SCContentFilter
-    if desktop {
+    if desktop && teaching {
+      let own = content.applications.filter { $0.processID == getpid() }
+      guard !own.isEmpty else { throw Failure("无法排除示教浮窗") }
+      filter = SCContentFilter(display: screen, excludingApplications: own, exceptingWindows: [])
+    } else if desktop {
       filter = SCContentFilter(display: screen, excludingWindows: [])
     } else {
       guard let window = content.windows.first(where: { Int($0.windowID) == panel.windowNumber })
@@ -188,10 +194,11 @@ final class Recorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
       filter = SCContentFilter(desktopIndependentWindow: window)
     }
     let config = SCStreamConfiguration()
-    config.width = Int(panel.frame.width) / 2 * 2
-    config.height = Int(panel.frame.height) / 2 * 2
+    config.width = (teaching && desktop ? screen.width : Int(panel.frame.width)) / 2 * 2
+    config.height = (teaching && desktop ? screen.height : Int(panel.frame.height)) / 2 * 2
     config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
-    config.showsCursor = false
+    config.showsCursor = teaching
+    config.showMouseClicks = teaching
     config.capturesAudio = false
     config.ignoreShadowsSingleWindow = true
     let recording = SCRecordingOutputConfiguration()

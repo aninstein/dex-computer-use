@@ -230,7 +230,7 @@ private final class ControlSurface: NSView {
   func boardState(_ text: String, active: Bool, activity: Activity = .idle) {
     boardActive = active
     if active {
-      showActivity(text, detail: "屏幕画板", learning: true, stop: { ScreenInk.shared.close() })
+      showActivity(text, detail: "屏幕画板", learning: false, stop: { ScreenInk.shared.close() })
     } else {
       finish()
     }
@@ -249,11 +249,19 @@ private final class ControlSurface: NSView {
     }
     active = true
     self.learning = learning
+    status.lineBreakMode = .byTruncatingTail
     headline.stringValue = title
     status.stringValue = detail
     onStop = stop
     onPause = pause
     layout()
+  }
+  func teachingCaption(_ title: String, _ text: String) {
+    guard learning else { return }
+    headline.stringValue = title
+    status.stringValue = text
+    status.toolTip = text
+    status.lineBreakMode = .byTruncatingHead
   }
   func showResponse(_ text: String) {
     guard panel.isVisible, ball, !active, !correction.active else { return }
@@ -298,6 +306,7 @@ private final class ControlSurface: NSView {
     canopy.rootView = Logo(size: 32, running: active && !paused)
     logo.toolTip =
       active ? (onPause == nil ? "任务日志" : paused ? "继续" : "暂停") : ball ? "打开输入栏" : "收为悬浮球"
+    if learning { logo.toolTip = "正在示教，点红色按钮结束" }
     logo.setAccessibilityLabel(logo.toolTip)
     panel.alphaValue = host?.prefs.opacity ?? 1
     surface.layer?.cornerRadius = wide && !active ? 20 : 0
@@ -387,7 +396,7 @@ private final class ControlSurface: NSView {
         paused.toggle()
         onPause(paused)
         layout()
-      } else {
+      } else if !learning {
         host?.showTasks()
       }
       return
@@ -437,6 +446,7 @@ private final class ControlSurface: NSView {
     host?.openSettings()
     host?.permissions = true
   }
+  @objc private func teach() { host?.toggleTeaching() }
   @objc private func quit() { NSApp.terminate(nil) }
   func moreMenu() -> NSMenu {
     let menu = NSMenu()
@@ -445,6 +455,11 @@ private final class ControlSurface: NSView {
       item.target = self
       return item
     }
+    if host?.teaching != nil {
+      _ = add("结束示教并交给 AI", #selector(teach), menu)
+      return menu
+    }
+    _ = add("手把手教 AI…", #selector(teach), menu)
     _ = add(boardActive ? "关闭画板" : "打开屏幕画板", #selector(toggleBoard), menu)
     _ = add("Live 页面识别…", #selector(identify), menu)
     _ = add("任务日志", #selector(openTasks), menu)

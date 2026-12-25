@@ -64,6 +64,27 @@ import AppKit
     let menu = controls.moreMenu()
     precondition(menu.item(withTitle: "调节")?.submenu?.item(withTitle: "权限检查…") != nil)
     precondition(controls.ball && controls.panel.frame.width == 54)
+    precondition(menu.item(withTitle: "手把手教 AI…") != nil)
+    let lesson = TeachingSession(topic: "测试", source: .system)
+    console.teaching = lesson
+    controls.showActivity("手把手教 AI", detail: "开始讲解", learning: true, stop: { lesson.stop() })
+    controls.teachingCaption("示教中 · 录屏 + 收音  00:05", "申请十件超过库存，改为八件再检查。")
+    let teachingMenu = controls.moreMenu()
+    precondition(teachingMenu.item(withTitle: "结束示教并交给 AI") != nil)
+    precondition(teachingMenu.item(withTitle: "关闭悬浮窗") == nil)
+    console.togglePanel()
+    precondition(console.floating && controls.panel.isVisible)
+    try await snapshot(controls.panel, root, "teaching")
+    controls.onStop?()
+    console.teaching = nil
+    controls.finish()
+    let log = LessonLog(root, origin: 5)
+    try log.words("申请实", interval: nil)
+    try log.words("申请十件", interval: nil)
+    precondition(log.captions.isEmpty)
+    try log.words("申请十件", interval: 5.25...6.5)
+    precondition(
+      log.captions.count == 1 && log.captions[0].startMs == 250 && log.captions[0].endMs == 1500)
     let anchor = controls.panel.frame.midX
     controls.toggleBall()
     if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

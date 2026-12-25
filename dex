@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import teaching
 from timeline import join_takes, compile_chain, merge, read, write, require
 
 ROOT = Path(__file__).resolve().parent
@@ -64,6 +65,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("build")
+    commands.add_parser("teach", help="启动手把手示教，停止后返回宿主学习材料").add_argument("topic", nargs="?", default="")
+    learn = commands.add_parser("learn", help="从示教提取时间线、前后画面和口述")
+    source = learn.add_mutually_exclusive_group(required=True)
+    source.add_argument("id", nargs="?")
+    source.add_argument("--wait", action="store_true", help="等待下一场从浮窗发起的示教")
+    remember = commands.add_parser("remember", help="把宿主提炼的步骤保存为本机技能")
+    remember.add_argument("id")
+    remember.add_argument("recipe", type=Path)
+    commands.add_parser("learned", help="列出已沉淀的示教技能")
     settings = commands.add_parser("settings", help="打开页面、悬浮框和 Live 识别设置")
     settings.add_argument("tab", choices=["display", "live", "models", "voice", "permissions", "board", "tasks", "appearance"], nargs="?", default="display")
     commands.add_parser("board", help="打开魔法画板或播放画板计划").add_argument("plan", type=Path, nargs="?")
@@ -101,6 +111,22 @@ def main():
     m.add_argument("directory", type=Path)
     args = parser.parse_args()
     action = args.action
+    if action in ("teach", "learn"):
+        if action == "teach":
+            identifier = subprocess.check_output([build(), action, args.topic], text=True).strip()
+        else:
+            identifier = teaching.wait_next() if args.wait else args.id
+        print(json.dumps(teaching.prepare(identifier), ensure_ascii=False))
+        return
+    if action == "remember":
+        binary = build()
+        path = teaching.remember(args.id, read(args.recipe))
+        subprocess.run([binary, "learned", args.id, path.parent.name], check=True)
+        print(path)
+        return
+    if action == "learned":
+        print(json.dumps(list(teaching.learned()), ensure_ascii=False))
+        return
     if action == "board":
         subprocess.run([build(), action, args.plan.resolve(strict=True) if args.plan else ""], check=True)
         return

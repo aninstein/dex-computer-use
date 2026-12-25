@@ -17,12 +17,16 @@ enum SettingsTab: String, CaseIterable {
     }
   }
 }
-@MainActor final class Console: NSObject, ObservableObject, NSWindowDelegate {
+@MainActor final class Console: NSObject, ObservableObject, NSWindowDelegate, NSApplicationDelegate
+{
   @Published var prefs: Preferences
   @Published var tab: SettingsTab
   @Published var draftKey = ""
   @Published var status = ""
   @Published var busy = false
+  @Published var teaching: TeachingSession?
+  private var teachingMenu: NSMenuItem?
+  private var quitting = false
   @Published var summary = ""
   @Published var floating = false
   @Published var confirmRemoval = false
@@ -83,6 +87,9 @@ enum SettingsTab: String, CaseIterable {
       withTitle: "显示任务详情", action: #selector(toggleDetails), keyEquivalent: "")
     detailsItem?.target = self
     detailsItem?.state = showTaskDetails ? .on : .off
+    teachingMenu = menu.addItem(
+      withTitle: "手把手教 AI…", action: #selector(toggleTeaching), keyEquivalent: "")
+    teachingMenu?.target = self
     for (title, action) in [
       ("模型管理", #selector(modelSettings)), ("设置…", #selector(openSettings)),
       ("屏幕画板…", #selector(boardSettings)), ("显示浮窗", #selector(revealMini)),
@@ -104,8 +111,67 @@ enum SettingsTab: String, CaseIterable {
   }
   @objc private func quit() { NSApp.terminate(nil) }
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let teaching else { return .terminateNow }
+    quitting = true
+    teaching.stop()
+    return .terminateLater
+  }
+  @objc func toggleTeaching() {
+    if let teaching {
+      teaching.stop()
+      return
+    }
+    Task { @MainActor in
+      do { _ = try await teach("") } catch { failure(error.localizedDescription) }
+    }
+  }
+  func teach(_ topic: String, showHistory: Bool = true) async throws -> String? {
+    guard teaching == nil, !busy, !boardActive, !reading, !taskAnimating else {
+      throw Failure("请先结束当前任务、朗读或画板")
+    }
+    let source = SpeechSource.input
+    let alert = NSAlert()
+    alert.messageText = "手把手教 AI"
+    let provider = source == .system ? "本机实时听写。" : "将分句录音发送给" + source.title + "转写，可能产生费用。"
+    alert.informativeText =
+      "开始后将持续录制整个主屏、鼠标操作和麦克风，直到点击红色停止按钮。请先隐藏敏感内容。" + provider
+      + "录屏、原声和文字保存在本机，结束后由已接入的宿主提炼技能。未接入时保留在任务日志等待学习。"
+    let field = NSTextField(string: topic)
+    field.frame = NSRect(x: 0, y: 0, width: 340, height: 26)
+    field.placeholderString = "这次教什么？例如，检查订单库存"
+    alert.accessoryView = field
+    alert.addButton(withTitle: "开始示教")
+    alert.addButton(withTitle: "取消")
+    NSApp.activate(ignoringOtherApps: true)
+    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    let lesson = TeachingSession(
+      topic: title.isEmpty ? "手把手示教" : String(title.prefix(160)), source: source)
+    teaching = lesson
+    teachingMenu?.title = "结束示教并交给 AI"
+    revealMini()
+    window?.orderOut(nil)
+    companion.showActivity("准备示教", detail: "正在检查录屏与听写权限", learning: false, stop: { lesson.stop() })
+    defer {
+      teaching = nil
+      teachingMenu?.title = "手把手教 AI…"
+      companion.finish()
+      refreshGlow()
+      refreshJobs()
+      if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
+    lesson.onStart = { [weak self] in self?.refreshGlow() }
+    let id = try await lesson.run(companion)
+    status = "示教已保存，等待宿主学习。"
+    if showHistory && !quitting { showTasks() }
+    return id
+  }
   func refreshGlow() {
-    glow.update(enabled: edgeGlowEnabled, busy: boardActive || busy || reading || taskAnimating)
+    glow.update(
+      enabled: edgeGlowEnabled,
+      busy: boardActive || busy || reading || taskAnimating || teaching?.recording == true,
+      learning: teaching?.recording == true)
   }
   @objc func revealMini() { if !floating { togglePanel() } }
   @objc func dismissMini() { if floating { togglePanel() } }
@@ -129,6 +195,7 @@ enum SettingsTab: String, CaseIterable {
     ScreenInk.shared.configure()
   }
   func showInk(_ plan: InkPlan) {
+    guard teaching == nil else { return }
     do { try ScreenInk.shared.show(plan) } catch { failure(error.localizedDescription) }
   }
   func failure(_ error: String) {
@@ -169,7 +236,7 @@ enum SettingsTab: String, CaseIterable {
       jobs = records
       lastChange = changed
     }
-    guard !busy, !boardActive, !reading else { return }
+    guard teaching == nil, !busy, !boardActive, !reading else { return }
     if let job = jobs.last(where: { $0.state == "running" }) {
       if visibleJob == job.id && lastStep == job.completed { return }
       visibleJob = job.id
@@ -181,7 +248,7 @@ enum SettingsTab: String, CaseIterable {
         } : nil
       companion.showActivity(
         job.goal, detail: showTaskDetails ? job.result : "\(job.completed) / \(job.limit)",
-        learning: job.mode == "preview", stop: { Journal.control(job.id, "stop") }, pause: pause)
+        learning: false, stop: { Journal.control(job.id, "stop") }, pause: pause)
       taskAnimating = true
     } else if visibleJob != nil {
       visibleJob = nil
@@ -201,6 +268,7 @@ enum SettingsTab: String, CaseIterable {
     refreshGlow()
   }
   func start() {
+    NSApp.delegate = self
     addMenu()
     shortcut.show = { [weak self] in self?.togglePanel() }
     _ = shortcut.install(shortcut.current)
@@ -270,6 +338,10 @@ enum SettingsTab: String, CaseIterable {
     window?.makeKeyAndOrderFront(nil)
   }
   func togglePanel() {
+    if teaching != nil && floating {
+      companion.panel.orderFrontRegardless()
+      return
+    }
     if floating { companion.hide() } else { companion.display() }
     floating.toggle()
     sharedDefaults.set(!floating, forKey: "float.closed")
@@ -283,7 +355,7 @@ enum SettingsTab: String, CaseIterable {
     }
   }
   func inspectPage() {
-    guard !busy else { return }
+    guard !busy, teaching == nil else { return }
     if boardActive {
       failure("请先关闭画板，再识别主屏。")
       return
@@ -318,7 +390,7 @@ enum SettingsTab: String, CaseIterable {
         alert.addButton(withTitle: "发送并识别")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        companion.showActivity("正在识别页面", detail: model.title, learning: true)
+        companion.showActivity("正在识别页面", detail: model.title, learning: false)
         refreshGlow()
         summary = try await Recognition.read(jpeg, model: model)
         if sharedDefaults.bool(forKey: "autoSpeak") {
