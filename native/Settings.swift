@@ -1,25 +1,22 @@
 import AppKit
 import SwiftUI
 
-enum SettingsTab: String, CaseIterable, Identifiable {
-  case display, live, models
-  var id: String { rawValue }
+enum SettingsTab: String, CaseIterable {
+  case display = "settings"
+  case live = "models"
+  case models = "recommendations"
+  case tasks, board, appearance
   var title: String {
     switch self {
-    case .display: "页面与悬浮框"
-    case .live: "Live 页面识别"
+    case .display: "设置"
+    case .live: "模型管理"
     case .models: "模型推荐"
-    }
-  }
-  var icon: String {
-    switch self {
-    case .display: "rectangle.on.rectangle"
-    case .live: "viewfinder"
-    case .models: "list.star"
+    case .tasks: "任务日志"
+    case .board: "屏幕画板"
+    case .appearance: "讲解外观"
     }
   }
 }
-
 @MainActor final class Console: NSObject, ObservableObject, NSWindowDelegate {
   @Published var prefs: Preferences
   @Published var tab: SettingsTab
@@ -30,7 +27,213 @@ enum SettingsTab: String, CaseIterable, Identifiable {
   @Published var floating = false
   @Published var confirmRemoval = false
   var window: NSWindow?
-  var panel: NSPanel?
+  var panel: NSPanel? { companion.panel }
+  lazy var companion = Controls(host: self)
+  let reader = Reader()
+  let shortcut = Shortcut()
+  let glow = EdgeGlow()
+  @Published var speechSettings = false
+  @Published var permissions = false
+  @Published var jobs = [Job]()
+  @Published var boardActive = false
+  @Published var boardBackground = InkSettings.background
+  @Published var boardElements = InkSettings.elements
+  @Published var edgeGlowEnabled = sharedDefaults.bool(forKey: EdgeGlow.preference) {
+    didSet {
+      sharedDefaults.set(edgeGlowEnabled, forKey: EdgeGlow.preference)
+      refreshGlow()
+    }
+  }
+  @Published var showTaskDetails = TaskDetails.enabled {
+    didSet {
+      TaskDetails.enabled = showTaskDetails
+      detailsItem?.state = showTaskDetails ? .on : .off
+      lastStep = nil
+      refreshJobs()
+    }
+  }
+  @Published var compact = false
+  @Published var fullScreen = false
+  @Published var taskAnimating = false
+  var section: String {
+    get { tab.rawValue }
+    set {
+      tab = SettingsTab(rawValue: newValue) ?? .display
+      refreshJobs()
+    }
+  }
+  var boardPath: String { Preferences.location.deletingLastPathComponent().path }
+  private var timer: Timer?
+  private var visibleJob: String?
+  private var lastStep: Int?
+  private var reading = false
+  private var speakingTitle = "Live 页面识别"
+  private var menuItem: NSStatusItem?
+  private var detailsItem: NSMenuItem?
+  private var lastChange: Date?
+  private var activeProcesses = [Int32]()
+  private var pendingResult: String?
+  private func addMenu() {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    menuItem = item
+    item.button?.image = Brand.menu
+    item.button?.toolTip = appDisplayName
+    let menu = NSMenu()
+    detailsItem = menu.addItem(
+      withTitle: "显示任务详情", action: #selector(toggleDetails), keyEquivalent: "")
+    detailsItem?.target = self
+    detailsItem?.state = showTaskDetails ? .on : .off
+    for (title, action) in [
+      ("模型管理", #selector(modelSettings)), ("设置…", #selector(openSettings)),
+      ("屏幕画板…", #selector(boardSettings)), ("显示浮窗", #selector(revealMini)),
+      ("关闭浮窗", #selector(dismissMini)), ("退出 " + appDisplayName, #selector(quit)),
+    ] {
+      menu.addItem(withTitle: title, action: action, keyEquivalent: title == "设置…" ? "," : "")
+        .target = self
+    }
+    item.menu = menu
+  }
+  @objc private func toggleDetails() { showTaskDetails.toggle() }
+  @objc private func modelSettings() {
+    tab = .live
+    showSettings()
+  }
+  @objc private func boardSettings() {
+    tab = .board
+    showSettings()
+  }
+  @objc private func quit() { NSApp.terminate(nil) }
+
+  func refreshGlow() {
+    glow.update(enabled: edgeGlowEnabled, busy: boardActive || busy || reading || taskAnimating)
+  }
+  @objc func revealMini() { if !floating { togglePanel() } }
+  @objc func dismissMini() { if floating { togglePanel() } }
+  func toggleFullScreen() { window?.toggleFullScreen(nil) }
+  func windowDidEnterFullScreen(_ notification: Notification) { fullScreen = true }
+  func windowDidExitFullScreen(_ notification: Notification) { fullScreen = false }
+  func windowDidResize(_ notification: Notification) {
+    compact = (window?.frame.width ?? 1180) < 960
+  }
+  func changeBoard(background: Int? = nil, elements: Int? = nil) {
+    if let background {
+      boardBackground = background
+      InkSettings.background = background
+      sharedDefaults.set(background, forKey: "inkBackgroundPercent")
+    }
+    if let elements {
+      boardElements = elements
+      InkSettings.elements = elements
+      sharedDefaults.set(elements, forKey: "inkElementPercent")
+    }
+    ScreenInk.shared.configure()
+  }
+  func showInk(_ plan: InkPlan) {
+    do { try ScreenInk.shared.show(plan) } catch { failure(error.localizedDescription) }
+  }
+  func failure(_ error: String) {
+    status = error
+    openSettings()
+  }
+  @objc func openSettings() {
+    tab = .display
+    showSettings()
+  }
+  func showTasks() {
+    tab = .tasks
+    refreshJobs()
+    showSettings()
+  }
+  func enqueue(_ text: String) throws {
+    try Journal.queue(text)
+    refreshJobs()
+  }
+  func withdraw(_ id: String) {
+    do {
+      try Journal.complete(id, "已撤回", cancelled: true)
+      refreshJobs()
+    } catch { status = error.localizedDescription }
+  }
+  func refreshJobs() {
+    let changed = try? Journal.directory.resourceValues(forKeys: [.contentModificationDateKey])
+      .contentModificationDate
+    if changed != lastChange
+      || activeProcesses.contains(where: { kill($0, 0) != 0 && errno == ESRCH })
+    {
+      let records = Journal.list()
+      let queued = Set(jobs.filter { $0.state == "queued" }.map(\.id))
+      if let result = records.last(where: { queued.contains($0.id) && $0.state == "done" }) {
+        pendingResult = result.result
+      }
+      activeProcesses = records.filter { $0.state == "running" }.compactMap(\.pid)
+      jobs = records
+      lastChange = changed
+    }
+    guard !busy, !boardActive, !reading else { return }
+    if let job = jobs.last(where: { $0.state == "running" }) {
+      if visibleJob == job.id && lastStep == job.completed { return }
+      visibleJob = job.id
+      lastStep = job.completed
+      let pause: ((Bool) -> Void)? =
+        job.mode == "preview"
+        ? { value in
+          Journal.control(job.id, value ? "pause" : "resume")
+        } : nil
+      companion.showActivity(
+        job.goal, detail: showTaskDetails ? job.result : "\(job.completed) / \(job.limit)",
+        learning: job.mode == "preview", stop: { Journal.control(job.id, "stop") }, pause: pause)
+      taskAnimating = true
+    } else if visibleJob != nil {
+      visibleJob = nil
+      lastStep = nil
+      taskAnimating = false
+      companion.finish()
+    }
+    if visibleJob == nil, let result = pendingResult {
+      pendingResult = nil
+      if floating && sharedDefaults.bool(forKey: "autoSpeak") {
+        speakingTitle = "宿主回复"
+        reader.speak(result) { [weak self] error in self?.status = error }
+      } else {
+        companion.showResponse(result)
+      }
+    }
+    refreshGlow()
+  }
+  func start() {
+    addMenu()
+    shortcut.show = { [weak self] in self?.togglePanel() }
+    _ = shortcut.install(shortcut.current)
+    let ink = ScreenInk.shared
+    ink.companion = companion
+    ink.onState = { [weak self] _, active in
+      self?.boardActive = active
+      self?.visibleJob = nil
+      self?.taskAnimating = false
+      if !active { self?.refreshJobs() }
+      self?.refreshGlow()
+    }
+    ink.onFailure = { [weak self] in self?.failure($0) }
+    reader.onActivity = { [weak self] activity in
+      guard let self else { return }
+      reading = activity != .idle
+      if reading {
+        visibleJob = nil
+        taskAnimating = false
+        companion.showActivity(
+          "正在朗读", detail: speakingTitle, learning: false,
+          stop: { [weak self] in self?.reader.stop() })
+      } else if !busy && !boardActive {
+        companion.finish()
+      }
+      refreshGlow()
+    }
+    refreshJobs()
+    timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshJobs() }
+    }
+  }
+
   init(_ tab: SettingsTab, preferences: Preferences) {
     self.tab = tab
     self.prefs = preferences
@@ -44,14 +247,17 @@ enum SettingsTab: String, CaseIterable, Identifiable {
       }
       try prefs.save()
       Task { @MainActor in status = "已保存" }
-      placePanel()
+      companion.panel.alphaValue = prefs.opacity
     } catch { status = error.localizedDescription }
   }
   func showSettings() {
     if window == nil {
-      let host = NSHostingController(rootView: SettingsView(state: self))
+      let host = NSHostingController(rootView: Board(model: self))
       let w = NSWindow(contentViewController: host)
-      w.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+      w.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
+      w.setContentSize(NSSize(width: 1180, height: 780))
+      w.isOpaque = false
+      w.backgroundColor = .clear
       w.title = "Dex · 偏好设置"
       w.titleVisibility = .hidden
       w.titlebarAppearsTransparent = true
@@ -63,49 +269,25 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     NSApp.activate(ignoringOtherApps: true)
     window?.makeKeyAndOrderFront(nil)
   }
-  func placePanel() {
-    guard let panel, let frame = NSScreen.screens.first?.visibleFrame else { return }
-    panel.alphaValue = prefs.opacity
-    let x = prefs.corner == .left ? frame.minX + 24 : frame.maxX - panel.frame.width - 24
-    panel.setFrameTopLeftPoint(NSPoint(x: x, y: frame.maxY - 24))
-  }
   func togglePanel() {
-    if floating {
-      panel?.orderOut(nil)
-      floating = false
-      if window?.isVisible != true { NSApp.terminate(nil) }
-      return
-    }
-    if panel == nil {
-      let p = NSPanel(
-        contentRect: NSRect(x: 0, y: 0, width: 320, height: 62),
-        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-      p.isFloatingPanel = true
-      p.hidesOnDeactivate = false
-      p.isMovableByWindowBackground = true
-      p.isOpaque = false
-      p.backgroundColor = .clear
-      p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-      p.level = .floating
-      p.contentView = NSHostingView(rootView: FloatingView(state: self))
-      panel = p
-    }
-    placePanel()
-    panel?.orderFrontRegardless()
-    floating = true
+    if floating { companion.hide() } else { companion.display() }
+    floating.toggle()
+    sharedDefaults.set(!floating, forKey: "float.closed")
   }
   func windowWillClose(_ notification: Notification) {
     draftKey = ""
     summary = ""
-    if !floating {
-      NSApp.terminate(nil)
-    } else if let saved = try? Preferences.load() {
+    if let saved = try? Preferences.load() {
       prefs = saved
       status = ""
     }
   }
   func inspectPage() {
     guard !busy else { return }
+    if boardActive {
+      failure("请先关闭画板，再识别主屏。")
+      return
+    }
     guard let saved = try? Preferences.load(), let model = saved.model else {
       tab = .live
       showSettings()
@@ -113,8 +295,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
       return
     }
     busy = true
+    visibleJob = nil
+    taskAnimating = false
     Task { @MainActor in
-      defer { busy = false }
+      defer {
+        busy = false
+        if !reading && !boardActive { companion.finish() }
+        refreshGlow()
+      }
       do {
         let (content, screen) = try await display()
         let image = try await pageSnapshot(content, screen)
@@ -130,7 +318,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         alert.addButton(withTitle: "发送并识别")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertSecondButtonReturn else { return }
+        companion.showActivity("正在识别页面", detail: model.title, learning: true)
+        refreshGlow()
         summary = try await Recognition.read(jpeg, model: model)
+        if sharedDefaults.bool(forKey: "autoSpeak") {
+          speakingTitle = "Live 页面识别"
+          reader.speak(summary) { [weak self] error in self?.status = error }
+        }
         status = "识别完成"
       } catch {
         summary = ""
@@ -139,27 +333,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
       tab = .live
       showSettings()
     }
-  }
-}
-
-private struct FloatingView: View {
-  @ObservedObject var state: Console
-  var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "cursorarrow.rays").font(.system(size: 22, weight: .medium))
-        .foregroundStyle(.mint)
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Dex").font(.headline)
-        Text(state.busy ? "正在识别…" : "页面讲解").font(.caption).opacity(0.78)
-      }
-      Spacer()
-      Button(action: state.inspectPage) { Image(systemName: "viewfinder") }.help("预览并识别主屏")
-        .disabled(state.busy)
-      Button(action: state.showSettings) { Image(systemName: "gearshape") }.help("打开设置")
-      Button(action: state.togglePanel) { Image(systemName: "xmark") }.help("关闭悬浮框")
-    }.font(.system(size: 16)).buttonStyle(.plain).foregroundStyle(.white)
-      .padding(.horizontal, 18).frame(width: 320, height: 62)
-      .background(Color(nsColor: ink), in: RoundedRectangle(cornerRadius: 19))
   }
 }
 
@@ -193,61 +366,24 @@ private struct Sample: NSViewRepresentable {
   }
 }
 
-private struct SettingsView: View {
+struct SettingsView: View {
   @ObservedObject var state: Console
   var body: some View {
-    HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 7) {
-        HStack(spacing: 10) {
-          Image(systemName: "cursorarrow.rays").font(.system(size: 21, weight: .semibold))
-            .frame(width: 38, height: 38).foregroundStyle(.white)
-            .background(Color(nsColor: blue), in: RoundedRectangle(cornerRadius: 11))
-          Text("Dex").font(.system(size: 24, weight: .bold))
-        }.padding(.bottom, 22).padding(.leading, 9)
-        ForEach(SettingsTab.allCases) { item in
-          Button {
-            state.tab = item
-            state.status = ""
-          } label: {
-            HStack(spacing: 10) {
-              Image(systemName: item.icon).frame(width: 20)
-              Text(item.title).fontWeight(state.tab == item ? .semibold : .regular)
-              Spacer()
-            }.padding(.horizontal, 10).frame(height: 38)
-              .contentShape(Rectangle())
-              .background(
-                state.tab == item ? Color.primary.opacity(0.085) : .clear,
-                in: RoundedRectangle(cornerRadius: 9))
-          }.buttonStyle(.plain)
+    VStack(alignment: .leading, spacing: 18) {
+      switch state.tab {
+      case .appearance: appearance
+      case .live: live
+      case .models: recommendations
+      default: EmptyView()
+      }
+      if state.tab != .models {
+        HStack {
+          Spacer()
+          Button("保存设置", action: state.save).buttonStyle(.borderedProminent).controlSize(.large)
+            .keyboardShortcut("s")
         }
-        Spacer()
-        Button(action: state.togglePanel) {
-          Label(state.floating ? "关闭悬浮框" : "显示悬浮框", systemImage: "macwindow.on.rectangle")
-        }.buttonStyle(.plain).padding(10)
-      }.padding(.horizontal, 14).padding(.top, 56).padding(.bottom, 18)
-        .frame(width: 202).background(.thinMaterial)
-      Divider()
-      VStack(alignment: .leading, spacing: 18) {
-        Text(state.tab.title).font(.system(size: 23, weight: .bold))
-        switch state.tab {
-        case .display: appearance
-        case .live: live
-        case .models: recommendations
-        }
-        Spacer(minLength: 0)
-        if state.tab != .models {
-          Divider()
-          HStack {
-            Text(state.status).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            Spacer()
-            Button("保存设置", action: state.save).keyboardShortcut("s", modifiers: .command)
-              .buttonStyle(.borderedProminent)
-          }
-        }
-      }.padding(.horizontal, 32).padding(.top, 43).padding(.bottom, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }.frame(width: 840, height: 624).ignoresSafeArea()
+      }
+    }.padding(18).configurationGroup()
       .onChange(of: state.prefs) { state.status = "" }
       .onChange(of: state.draftKey) { if !state.draftKey.isEmpty { state.status = "" } }
   }
@@ -293,6 +429,7 @@ private struct SettingsView: View {
   }
   var live: some View {
     VStack(alignment: .leading, spacing: 16) {
+      Text("Live 页面识别").font(.headline)
       Text("只读取你指定的页面截图。指针移动和点击由宿主决定。").foregroundStyle(.secondary)
       Picker("在线模型", selection: $state.prefs.model) {
         Text("关闭").tag(nil as LiveModel?)
@@ -321,7 +458,7 @@ private struct SettingsView: View {
       }
       Divider()
       Text("按需识别").font(.headline)
-      Text("保存后，在悬浮框点击取景框图标，预览主屏截图并确认发送。普通预览和录屏不会调用在线模型。")
+      Text("保存后，右键点击悬浮球，选择「Live 页面识别」，预览主屏截图并确认发送。普通预览和录屏不会调用在线模型。")
         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       if !state.summary.isEmpty {
         ScrollView {

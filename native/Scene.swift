@@ -159,9 +159,7 @@ final class Stage: NSView {
         }
       }
     }
-    box(rect(52, 45, 47, 47), ink, 13)
-    stroke([xyLocal(67, 60), xyLocal(75, 68), xyLocal(67, 76)], .white, 3)
-    stroke([xyLocal(80, 76), xyLocal(87, 76)], NSColor(0x66efd0), 3)
+    Brand.light.draw(in:rect(52,45,47,47),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
     text("DEX   /   \(chain.title)", rect(116, 46, 760, 43), 17, jade, .bold)
     text(page.title!, rect(52, 105, 1140, 66), 40, ink, .bold)
     let nodes = page.nodes!

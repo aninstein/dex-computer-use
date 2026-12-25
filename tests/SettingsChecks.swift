@@ -6,6 +6,14 @@ import AppKit
     app.setActivationPolicy(.accessory)
     Task { @MainActor in
       do {
+        if CommandLine.arguments.contains("--screen-ink") {
+          let renderer = InkRenderer()
+          renderer.start()
+          while true {
+            try await Task.sleep(for: .seconds(1))
+            withExtendedLifetime(renderer) {}
+          }
+        }
         try await run()
         print("Verified settings, Live events and native windows")
         exit(0)
@@ -27,14 +35,96 @@ import AppKit
     let defaults = try Preferences.load()
     precondition(defaults.model == nil)
     let console = Console(.display, preferences: defaults)
+    console.start()
     console.showSettings()
     for tab in SettingsTab.allCases {
       console.tab = tab
       try await snapshot(console.window!, root, tab.rawValue)
     }
+    precondition(Brand.light.isValid && Brand.dark.isValid && Brand.menu.isValid)
+    precondition(Brand.frame(dark: false, elapsed: 0) !== Brand.light)
+    precondition(Brand.frame(dark: true, elapsed: 0) !== Brand.dark)
+    console.tab = .display
+    try await Task.sleep(for: .milliseconds(300))
+    for name in ["voice", "permissions"] {
+      if name == "voice" { console.speechSettings = true } else { console.permissions = true }
+      try await Task.sleep(for: .milliseconds(500))
+      guard let sheet = console.window?.attachedSheet else {
+        throw Failure("Missing sheet " + name)
+      }
+      try await snapshot(sheet, root, name)
+      console.speechSettings = false
+      console.permissions = false
+      try await Task.sleep(for: .milliseconds(500))
+    }
     console.togglePanel()
     try await snapshot(console.panel!, root, "panel")
     precondition(console.panel!.isVisible && console.panel!.isFloatingPanel)
+    let controls = console.companion
+    let menu = controls.moreMenu()
+    precondition(menu.item(withTitle: "调节")?.submenu?.item(withTitle: "权限检查…") != nil)
+    precondition(controls.ball && controls.panel.frame.width == 54)
+    let anchor = controls.panel.frame.midX
+    controls.toggleBall()
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let mask = controls.panel.contentView?.layer?.mask
+      guard let reveal = mask?.animation(forKey: "roll.path") as? CAKeyframeAnimation else {
+        throw Failure("展开动画未启动")
+      }
+      precondition(reveal.duration == 0.8 && reveal.values?.count == 49)
+    }
+    try await Task.sleep(for: .milliseconds(1000))
+    try await snapshot(controls.panel, root, "expanded")
+    precondition(!controls.ball && controls.panel.frame.width == 444)
+    controls.composer.value = "讲解这张页面"
+    controls.expand()
+    precondition(controls.wide && controls.panel.frame.height == 146)
+    try await snapshot(controls.panel, root, "wide")
+    controls.expand()
+    controls.toggleBall()
+    try await Task.sleep(for: .milliseconds(1000))
+    precondition(
+      controls.ball && controls.panel.frame.midX == anchor && controls.composer.value == "讲解这张页面")
+    for left in [true, false] {
+      let circle = CGRect(x: left ? 0 : 390, y: 0, width: 54, height: 54)
+      let pill = CGRect(x: left ? 62 : 0, y: 0, width: 382, height: 54)
+      let halfway = PanelMotion.frame(circle: circle, pill: pill, progress: 0.5)
+      precondition(halfway.circle.minX == 195 && halfway.pill.width == 187)
+    }
+    controls.composer.value = "测试讲解"
+    controls.composer.onSend?()
+    precondition(console.jobs.last?.state == "queued")
+    controls.composer.value = ""
+    console.showTasks()
+    try await snapshot(console.window!, root, "inbox")
+    for mode in ["preview", "record"] {
+      var job = Journal(goal: "讲解流程", mode: mode, limit: 2)
+      try job.update("核对页面", step: 1)
+      console.refreshJobs()
+      try await snapshot(controls.panel, root, mode)
+      precondition(console.taskAnimating && (controls.onPause != nil) == (mode == "preview"))
+      if mode == "preview" {
+        controls.toggleBall()
+        precondition(job.signal == "pause")
+        controls.toggleBall()
+        precondition(job.signal == "resume")
+      }
+      controls.onStop?()
+      precondition(job.signal == "stop")
+      try job.update("已停止", step: 1, state: "cancelled")
+      console.refreshJobs()
+      precondition(!console.taskAnimating && controls.panel.frame.width == 54)
+    }
+    console.tab = .display
+    let board = ScreenInk.shared
+    board.companion = controls
+    try board.show(InkPlan("open"))
+    for _ in 0..<100 {
+      if board.status["displayed"] as? Bool == true { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    guard board.status["displayed"] as? Bool == true else { throw Failure("画板未显示") }
+    board.close()
     console.prefs.opacity = 0.61
     console.prefs.pointerScale = 1.65
     console.prefs.trail = false
@@ -53,7 +143,7 @@ import AppKit
       let invalid = raw.replacingOccurrences(of: LiveModel.mini.id, with: model)
       precondition((try? JSONDecoder().decode(Preferences.self, from: Data(invalid.utf8))) == nil)
     }
-    let image = try Recognition.file(root.appendingPathComponent("display.png"))
+    let image = try Recognition.file(root.appendingPathComponent("settings.png"))
     let messages = try Recognition.events(image)
     precondition(
       messages.count == 2 && messages[0].contains("input_image")

@@ -36,6 +36,23 @@ import AppKit
   }
   let chain = try JSONDecoder().decode(
     Chain.self, from: Data(contentsOf: dir.appendingPathComponent("chain.json")))
+  var journal = Journal(goal: chain.title, mode: args[1], limit: chain.steps.count)
+  var progress = 0
+  do {
+    try journal.update("准备讲解", step: 0)
+    try await present(chain, dir, args, &journal, &progress)
+    try journal.update(args[1] == "record" ? "录屏已保存" : "预览完成", step: progress, state: "done")
+  } catch {
+    try? journal.update(
+      error.localizedDescription, step: progress,
+      state: error.localizedDescription == "用户取消" ? "cancelled" : "review")
+    throw error
+  }
+}
+
+@MainActor func present(
+  _ chain: Chain, _ dir: URL, _ args: [String], _ journal: inout Journal, _ progress: inout Int
+) async throws {
   let desktop = chain.steps.contains { chain.pages[$0.page]?.kind == "desktop" }
   let control = args.dropFirst(3).contains("--control") && args[1] == "record"
   let switching = args.dropFirst(3).contains("--switch")
@@ -75,6 +92,9 @@ import AppKit
   var starts = [Double]()
   do {
     for (i, step) in chain.steps.enumerated() {
+      guard journal.signal != "stop" else { throw Failure("用户取消") }
+      progress = i + 1
+      try journal.update(step.say.isEmpty ? "第 \(progress) 步" : step.say, step: progress)
       if i > 0, let bundle = step.app, switching {
         try await activateApplication(bundle)
         panel.orderFrontRegardless()
@@ -88,8 +108,26 @@ import AppKit
         guard player!.play() else { throw Failure("旁白播放失败") }
       }
       var sent = false
+      var nextCheck = 0.0
       repeat {
         if cancelled() { throw Failure("用户取消") }
+        if CACurrentMediaTime() >= nextCheck {
+          let signal = journal.signal
+          if signal == "stop" { throw Failure("用户取消") }
+          if signal == "pause" && !record {
+            let time = CACurrentMediaTime()
+            let playing = player?.isPlaying == true
+            player?.pause()
+            while journal.signal == "pause" {
+              if cancelled() { throw Failure("用户取消") }
+              try await Task.sleep(for: .milliseconds(80))
+            }
+            if journal.signal == "stop" { throw Failure("用户取消") }
+            stage.started += CACurrentMediaTime() - time
+            if playing { player?.play() }
+          }
+          nextCheck = CACurrentMediaTime() + 0.08
+        }
         try recorder.check()
         if let bundle = step.app, switching,
           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle
@@ -100,6 +138,7 @@ import AppKit
           guard let point = step.point, stage.page.kind == "desktop" else {
             throw Failure("点击指令无效")
           }
+          guard journal.signal != "stop" else { throw Failure("用户取消") }
           try await click(URL(fileURLWithPath: path), point)
           stage.pressed = stage.elapsed
           sent = true
@@ -123,16 +162,37 @@ import AppKit
   }
 }
 
+@MainActor var renderer: InkRenderer?
 @MainActor var console: Console?
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in
   do {
-    guard CommandLine.arguments.count >= 3 else { throw Failure("请从 dex 启动") }
-    let args = CommandLine.arguments
-    if args[1] == "settings" || args[1] == "float" {
-      let state = Console(
-        SettingsTab(rawValue: args[2]) ?? .display, preferences: try Preferences.load())
+    var args = CommandLine.arguments
+    if args.count == 1 || args[1].hasPrefix("-psn") { args = [args[0], "settings", "display"] }
+    if args[1] == "--screen-ink" {
+      renderer = InkRenderer()
+      renderer?.start()
+      return
+    }
+    if args[1] == "inbox" {
+      let requests = Journal.list().filter { $0.state == "queued" }.map {
+        ["id": $0.id, "text": $0.goal]
+      }
+      print(String(decoding: try JSONSerialization.data(withJSONObject: requests), as: UTF8.self))
+      exit(0)
+    }
+    if args[1] == "complete", args.count == 4 {
+      try Journal.complete(args[2], args[3])
+      exit(0)
+    }
+    guard args.count >= 3 else { throw Failure("请从 dex 启动") }
+    if ["settings", "float", "board"].contains(args[1]) {
+      let tabs: [String: SettingsTab] = [
+        "display": .display, "live": .live, "models": .models, "tasks": .tasks,
+        "appearance": .appearance, "board": .board,
+      ]
+      let state = Console(tabs[args[2]] ?? .display, preferences: try Preferences.load())
       console = state
       let menu = NSMenu()
       let applicationMenu = NSMenu()
@@ -147,7 +207,25 @@ Task { @MainActor in
       }
       menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit
       NSApp.mainMenu = menu
-      if args[1] == "float" { state.togglePanel() } else { state.showSettings() }
+      state.start()
+      if args[1] == "board" {
+        let plan =
+          args[2].isEmpty
+          ? InkPlan("open")
+          : try JSONDecoder().decode(
+            InkPlan.self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
+        guard !["save", "close"].contains(plan.kind) else { throw Failure("请在已打开的画板中保存或关闭") }
+        state.revealMini()
+        try ScreenInk.shared.show(plan)
+      } else if args[1] == "float" {
+        state.revealMini()
+      } else {
+        if !sharedDefaults.bool(forKey: "float.closed") { state.revealMini() }
+        state.showSettings()
+        try await Task.sleep(for: .milliseconds(300))
+        state.speechSettings = args[2] == "voice"
+        state.permissions = args[2] == "permissions"
+      }
       return
     }
     if args[1] == "config" {

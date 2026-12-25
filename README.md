@@ -2,7 +2,7 @@
 
 用一支悬浮指针讲清跨应用操作，用魔法画板解释页面和业务逻辑。浏览器里的可重复操作交给 Playwright。
 
-宿主大模型负责探索、判断、选择点击位置、编排步骤和验收。Dex 不运行本地模型或自动重规划循环。可选的 Live 在线模型只识别页面。需要全程离线时，保持在线识别关闭，选择本地推理的宿主并使用本地素材。插件本身无法决定宿主模型运行在哪里。
+宿主大模型负责探索、判断、选择点击位置、编排步骤和验收。Dex 不运行本地视觉或决策模型，也不自动重规划。可选的 Live 在线模型只识别页面。需要全程离线时，保持在线识别关闭，选择本地推理的宿主、本机听写和朗读，并使用本地素材。插件本身无法决定宿主模型运行在哪里。
 
 | 任务 | 执行方式 | 留下的结果 |
 | --- | --- | --- |
@@ -24,17 +24,28 @@ open output/cache-01/final.mp4
 
 首次启动自动编译 Swift。预览时可听已有旁白。录制时不采集麦克风、系统声音或系统鼠标，旁白在合成时加入。没有 audio 的示例为字幕版。按住 Esc 或在终端按 Ctrl+C 退出，未完整录制的目录不会自动合成。
 
-## 设置与悬浮框
+## OpenSkydive 原生界面
+
+执行 `./dex build` 生成本地签名的 `.build/Dex.app`。双击应用或运行 `./dex settings`。首次打开时显示原版降落伞悬浮球。单击展开输入栏，右上角箭头切换多行编辑，拖动球调整位置。右键可打开设置、语音、权限、画板、任务日志和 Live 识别。默认快捷键为 ⌃⌥空格。关闭窗口后，菜单栏的降落伞仍可恢复窗口或退出 Dex。
 
 ```sh
-./dex settings          # 外观与实时预览
-./dex settings live     # 在线页面识别
-./dex settings models   # 推荐列表和官方链接
-./dex float             # 常驻悬浮框
-./dex config            # 查看已保存的配置，不返回密钥
+./dex settings              # 桌面显示、快捷键、跑马灯、语音、画板和权限
+./dex settings voice        # 语音转文字、回复朗读
+./dex settings permissions  # 辅助功能、屏幕录制、麦克风、语音识别
+./dex settings live         # 可选的在线页面识别
+./dex settings models       # 推荐列表和官方链接
+./dex settings appearance   # 指针、字幕、说明与透明度预览
+./dex settings tasks        # 任务日志
+./dex float                 # 只打开常驻悬浮球
+./dex board                 # 直接打开可编辑的透明画板
+./dex config                # 读取讲解外观和已选模型，不含密钥
 ```
 
-设置页复用实际演示画板。可以调整点阵、画面字幕、拖尾、指针大小、悬浮说明的开关和位置，以及悬浮框不透明度。保存后下次预览或录制生效。关闭画面字幕仍会生成 SRT。常驻框可打开设置、预览并识别主屏。关闭常驻框不影响录制流程。录制整个主屏前按需隐藏它。配置在 `~/Library/Application Support/DexComputerUse/settings.json`，与工作素材和插件版本分开保存。
+以上桌面入口任选其一。已打开 Dex 时从菜单栏或球的右键菜单切换。预览期间状态条为紫色，点球暂停或继续。录制期间为绿色，停止按钮会中止当次录制。录制整个主屏前可隐藏浮窗。讲解外观保存后下次预览或录制生效，关闭画面字幕仍会生成 SRT。原生偏好由 macOS 保存，脚本外观和 Live 选项保存在 `~/Library/Application Support/DexComputerUse/settings.json`，任务和台词记录保存在同目录的 `tasks/`。
+
+本机听写使用 macOS 已有的语音能力。语音转文字、回复朗读可独立选择本机、豆包或 MOSS。选择云端后会把录音或朗读文本发给对应服务，可能产生费用。语音服务密钥存放在登录钥匙串。画板云端旁白另有开关。普通录屏仍使用指令链中明确提供的旁白。
+
+浮窗中的文字和听写指令提交后进入本机任务日志，可在处理前撤回。Dex 不在后台启动模型。让当前宿主使用 dex-explain 读取 `./dex inbox`，核对范围后执行，再用 `./dex complete <id> "结果"` 回填。任务记录可能含个人信息，请勿输入密码和密钥。
 
 ### 可选的 Live 页面识别
 
@@ -42,7 +53,7 @@ open output/cache-01/final.mp4
 
 在 Live 页面选择模型并保存。密钥在 macOS 钥匙串中，环境变量 `DEX_OPENAI_API_KEY` 优先。不要将密钥写入指令链或发给宿主。独立使用 OpenAI API 可能产生费用。
 
-- 在常驻框点击取景框，确认预览图中没有敏感信息后再发送。每次只识别一张主屏截图。取消时不发送。
+- 右键点击悬浮球，选择「Live 页面识别」，确认预览图中没有敏感信息后再发送。每次只识别一张主屏截图。取消时不发送。
 - 在 CLI 中，只有明确授权在线识别该图片后才使用 `./dex recognize output/before/page.png --online`。该命令直接发送指定 PNG/JPEG 的缩放副本，返回只读的 model 和 observation。没有连续视频上传。服务端协议参见 [Realtime 图片输入和文本输出](https://developers.openai.com/api/docs/guides/realtime-conversations)。
 - 常规 explore、preview、record、produce 不会调用模型。识别结果可能出错，不得将返回文本直接当成指令链执行。
 
@@ -131,10 +142,12 @@ bash tests/settings.sh
 
 另有显式真机测试 `bash tests/desktop.sh`，会在主屏运行两个临时测试应用、录屏、点击测试按钮、切换应用并验证旧截图被拒绝。只在允许操作的空闲桌面运行。
 
-## 指针和画板的取舍
+## 指针和画板的复用
 
-对照 OpenSkydive 的 4d1279b。上游 official_motor/desktop/base.py 的 draw_cursor 在模型输入图上补鼠标位置。原项目的 AgentCursor 负责用户可见的轨迹，ScreenInk 也会调用它。Annotation 与 ScreenInk 在圈选、箭头和文字上有重叠，web-cursor 另在网页画指针。
+[原生指针](native/AgentCursor.swift) 统一绘制桌面、截图、流程图和画板相机的轨迹、渐变箭头与按压反馈。网页不注入第二支光标。OpenSkydive 官方执行器中给模型输入图补光标的逻辑没有引入。
 
-Dex 独立实现一套 [悬浮指针](native/Pointer.swift) 与 [魔法画板](native/Scene.swift)，沿用自研的蓝紫渐变、白边、弧形拖尾和按压反馈。网页不注入光标，页面截图、桌面和逻辑图共用标绘。当前画板按脚本绘制，暂不含旧版自由编辑工具栏和全部图表。桌面录制限 macOS 主屏，未实现 Windows、移动设备控制或跨设备同步。
+- 自由讲解用 [ScreenInk](native/ScreenInk.swift) 和原版 [画板工具栏](resources/ScreenInk.html)，支持图形、文字、手绘、连线、图表和截图。空白处默认穿透，可调整背景和元素底色。点左上角 × 关闭画板和旁白。
+- `./dex board examples/flow.json` 播放带语音的流程讲解。这个命令接收单个画板计划，使用当前画板语音设置。先确认语音提供方和内容适合外发。
+- 要复跑与录制时，用 [Scene](native/Scene.swift) 在指令链中描述页面、圈选、箭头、悬浮说明、台词和时间。自由绘制不会自动转换成指令链。桌面录制限 macOS 主屏，目前没有 Windows、移动设备控制或跨设备同步。
 
-MIT · [LICENSE](LICENSE)
+[GPL-3.0-only](LICENSE) · [源码来源和第三方声明](NOTICE.md)

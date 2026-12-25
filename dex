@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local entry point for the Dex skills and terminal."""
 import argparse
+import fcntl
 import json
 import os
 import platform
@@ -30,14 +31,32 @@ def node():
 
 def build():
     sources = sorted((ROOT / "native").glob("*.swift"))
-    binary = ROOT / ".build/dex-stage"
-    binary.parent.mkdir(exist_ok=True)
-    if not binary.exists() or any(p.stat().st_mtime > binary.stat().st_mtime for p in sources):
-        with tempfile.TemporaryDirectory(dir=binary.parent) as tmp:
-            target = Path(tmp) / "stage"
+    resources = ROOT / "resources"
+    folder = ROOT / ".build"
+    folder.mkdir(exist_ok=True)
+    app = folder / "Dex.app"
+    executable = Path("Contents/MacOS/dex-stage")
+    binary = app / executable
+    with (folder / "compile.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        notices = [ROOT / "LICENSE", ROOT / "NOTICE.md", *(ROOT / "docs/licenses").iterdir()]
+        inputs = [*sources, *resources.rglob("*"), *notices, Path(__file__)]
+        if binary.exists() and all(p.stat().st_mtime_ns <= binary.stat().st_mtime_ns for p in inputs):
+            return binary
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            bundle = Path(tmp) / "Dex.app"
+            target = bundle / executable
+            target.parent.mkdir(parents=True)
+            shutil.copytree(resources, bundle / "Contents/Resources", ignore=shutil.ignore_patterns("Info.plist", ".DS_Store"))
+            shutil.copy2(resources / "Info.plist", bundle / "Contents")
+            for notice in notices:
+                shutil.copy2(notice, bundle / "Contents/Resources")
             subprocess.run(["xcrun", "swiftc", "-target", platform.machine() + "-apple-macos15.0",
                             *sources, "-o", target], check=True)
-            target.replace(binary)
+            subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True)
+            if app.exists():
+                app.rename(Path(tmp) / "previous.app")
+            bundle.rename(app)
     return binary
 
 
@@ -46,7 +65,12 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("build")
     settings = commands.add_parser("settings", help="打开页面、悬浮框和 Live 识别设置")
-    settings.add_argument("tab", choices=["display", "live", "models"], nargs="?", default="display")
+    settings.add_argument("tab", choices=["display", "live", "models", "voice", "permissions", "board", "tasks", "appearance"], nargs="?", default="display")
+    commands.add_parser("board", help="打开魔法画板或播放画板计划").add_argument("plan", type=Path, nargs="?")
+    commands.add_parser("inbox", help="读取悬浮窗待处理指令")
+    complete = commands.add_parser("complete", help="回填宿主执行结果")
+    complete.add_argument("id")
+    complete.add_argument("result")
     commands.add_parser("float", help="打开常驻悬浮框")
     commands.add_parser("config", help="读取外观设置和已选模型，不包含密钥")
     recognize = commands.add_parser("recognize", help="仅将指定的截图交给已配置的在线模型识别")
@@ -77,6 +101,12 @@ def main():
     m.add_argument("directory", type=Path)
     args = parser.parse_args()
     action = args.action
+    if action == "board":
+        subprocess.run([build(), action, args.plan.resolve(strict=True) if args.plan else ""], check=True)
+        return
+    if action in ("inbox", "complete"):
+        subprocess.run([build(), action] + ([args.id, args.result] if action == "complete" else []), check=True)
+        return
     if action in ("settings", "float", "config"):
         subprocess.run([build(), action, getattr(args, "tab", "display")], check=True)
         return

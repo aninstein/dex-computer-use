@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Dex</string>
+	<key>CFBundleExecutable</key>
+	<string>dex-stage</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.aninstein.dex-computer-use</string>
+	<key>CFBundleName</key>
+	<string>Dex</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.3.0</string>
+	<key>CFBundleVersion</key>
+	<string>3</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>点击麦克风录入指令。默认本机听写，选择云端听写后再次点击会上传本次录音。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>使用本机语音识别，把你的指令转成桌面任务。</string>
+</dict>
+</plist>
