@@ -13,35 +13,48 @@
 
 ## 插件安装
 
+从 0.6.0 起，同一 macOS 用户的 CLI、MCP 和 DSH 通过本机套接字连接一个按需启动的 Dex.app。最后一个宿主退出后，服务和悬浮球仍可使用。各版本的运行包可以并存；使用协议 1 的宿主复用正在运行的服务。第一次从 0.5.x 迁移时，请先退出旧浮窗并升级所有宿主插件：旧版不会连接新服务。
+
+`./dex service status` 不会启动应用；运行时可查看 PID、服务版本、浮窗是否可见、正在执行的操作和等待数量。`./dex float` 显示同一个浮窗。`./dex service stop` 在空闲时关闭服务，下一次操作会按需重启。需要切换服务版本时，先关闭空闲服务，再用目标版本的 CLI 启动。
+
+默认配置与任务保存在 `~/Library/Application Support/DexComputerUse`。运行包缓存位置不会影响服务发现；仅在需要独立实例时才设置不同的绝对路径 `DEX_CONFIG_DIR`。桌面预览、录制和浏览器执行共用内存等待队列，服务退出后不会重放操作；悬浮球提交给宿主的待办则写入磁盘，重启后仍可领取。
+
+也可以用本地构建的 0.6.0 离线运行包安装：
+
+```sh
+export DEX_RUNTIME_ARCHIVE="$PWD/output/release/dex-runtime-0.6.0-macos-arm64.tar.gz"
+./scripts/install trae  # 换成实际宿主
+```
+
 支持 Apple Silicon 和 macOS 15 及以上。安装插件时会预取约 50 MB 的运行包，直接注册市场则在首次启动 MCP 时下载。四个宿主共用本机缓存。包内有 `dex`、`dex-mcp`、Dex.app、Node 和 Playwright Core。无需全局安装 CLI、Python 或 Xcode。浏览器 case 需要 Google Chrome，视频合并和音频检查需要 FFmpeg 与 ffprobe。
 
 ### Codex、Claude Code、TRAE
 
-从 [v0.5.1 发布页](https://github.com/aninstein/dex-computer-use/releases/tag/v0.5.1) 下载 [轻量插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.1/dex-computer-use-plugins-0.5.1.tar.gz) 和 [SHA256SUMS](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.1/SHA256SUMS)。在下载目录核验后解压，保留该目录供宿主使用。
+从 [v0.6.0 发布页](https://github.com/aninstein/dex-computer-use/releases/tag/v0.6.0) 下载 [轻量插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.6.0/dex-computer-use-plugins-0.6.0.tar.gz) 和 [SHA256SUMS](https://github.com/aninstein/dex-computer-use/releases/download/v0.6.0/SHA256SUMS)。在下载目录核验后解压，保留该目录供宿主使用。
 
 ```sh
-grep '  dex-computer-use-plugins-0.5.1.tar.gz$' SHA256SUMS | shasum -a 256 -c - &&
-mkdir -p "$HOME/.dex/0.5.1" &&
-tar -xzf dex-computer-use-plugins-0.5.1.tar.gz -C "$HOME/.dex/0.5.1"
+grep '  dex-computer-use-plugins-0.6.0.tar.gz$' SHA256SUMS | shasum -a 256 -c - &&
+mkdir -p "$HOME/.dex/0.6.0" &&
+tar -xzf dex-computer-use-plugins-0.6.0.tar.gz -C "$HOME/.dex/0.6.0"
 ```
 
 按所用宿主选择一行。已有源码仓库也可以直接用 `./scripts/install 宿主名`。
 
 ```sh
-"$HOME/.dex/0.5.1/dex-plugins/install" codex
-"$HOME/.dex/0.5.1/dex-plugins/install" claude
-"$HOME/.dex/0.5.1/dex-plugins/install" trae
+"$HOME/.dex/0.6.0/dex-plugins/install" codex
+"$HOME/.dex/0.6.0/dex-plugins/install" claude
+"$HOME/.dex/0.6.0/dex-plugins/install" trae
 ```
 
-Codex 和 Claude Code 注册本地市场 `dex-local` 中的 `dex-computer-use`。TRAE CLI 安装本地插件。分别用 `codex mcp list`、`claude mcp list` 或 `traecli mcp list` 检查 dex。如果使用 TRAE IDE，在受信任项目根目录执行 `"$HOME/.dex/0.5.1/dex-plugins/install" trae-ide`，再在 IDE 中确认项目 MCP。它向 `.trae/mcp.json` 添加服务并写入四份项目技能，遇到同名冲突会停止。项目配置含本机路径，勿提交。
+Codex 和 Claude Code 注册本地市场 `dex-local` 中的 `dex-computer-use`。TRAE CLI 安装本地插件。分别用 `codex mcp list`、`claude mcp list` 或 `traecli mcp list` 检查 dex。如果使用 TRAE IDE，在受信任项目根目录执行 `"$HOME/.dex/0.6.0/dex-plugins/install" trae-ide`，再在 IDE 中确认项目 MCP。它向 `.trae/mcp.json` 添加服务并写入四份项目技能，遇到同名冲突会停止。项目配置含本机路径，勿提交。
 
 ### DeepSeek Harness（DSH）
 
-单独下载 [DSH 插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.5.1/dsh-dex-computer-use-0.5.1.tgz) 和同一份 SHA256SUMS。把 sdk 换成使用中的配置名，保留 tgz 供包管理器复装。重启该配置，在首次工具调用时自动下载运行包。
+单独下载 [DSH 插件包](https://github.com/aninstein/dex-computer-use/releases/download/v0.6.0/dsh-dex-computer-use-0.6.0.tgz) 和同一份 SHA256SUMS。把 sdk 换成使用中的配置名，保留 tgz 供包管理器复装。重启该配置，在首次工具调用时自动下载运行包。
 
 ```sh
-grep '  dsh-dex-computer-use-0.5.1.tgz$' SHA256SUMS | shasum -a 256 -c - &&
-dsh plugin --profile sdk add "$PWD/dsh-dex-computer-use-0.5.1.tgz"
+grep '  dsh-dex-computer-use-0.6.0.tgz$' SHA256SUMS | shasum -a 256 -c - &&
+dsh plugin --profile sdk add "$PWD/dsh-dex-computer-use-0.6.0.tgz"
 dsh plugin --profile sdk list
 ```
 
@@ -49,7 +62,7 @@ dsh plugin --profile sdk list
 
 > 用 Dex 先检查运行环境，然后复跑插件里的库存 case。指到输入框，圈出回执，再用魔法画板讲清为什么申请 10 件会失败，申请 8 件就能通过。先给我预览。
 
-宿主按任务读取 [示教学习](skills/dex-teach/SKILL.md)、[浏览器](skills/dex-browser/SKILL.md)、[指针与画板](skills/dex-explain/SKILL.md)、[录制合并](skills/dex-produce/SKILL.md)。Codex、Claude Code、TRAE 通过 stdio MCP 调用 `dex_computer_use`。DSH 注册同名原生工具，共用参数校验和 CLI 执行逻辑。先传 `{"op":"status"}`，再按需传 `{"op":"settings","tab":"voice"}` 或 `{"op":"check","file":"/绝对路径/lesson.json"}`。参数表见 [tool.mjs](bridge/tool.mjs)。UI 调用的 launched 仅表示进程已启动。首次录制和探索需屏幕录制权限，真实点击还需要辅助功能权限。
+宿主按任务读取 [示教学习](skills/dex-teach/SKILL.md)、[浏览器](skills/dex-browser/SKILL.md)、[指针与画板](skills/dex-explain/SKILL.md)、[录制合并](skills/dex-produce/SKILL.md)。Codex、Claude Code、TRAE 通过 stdio MCP 调用 `dex_computer_use`。DSH 注册同名原生工具，共用参数校验和 CLI 执行逻辑。先传 `{"op":"status"}`，再按需传 `{"op":"settings","tab":"voice"}` 或 `{"op":"check","file":"/绝对路径/lesson.json"}`。参数表见 [tool.mjs](bridge/tool.mjs)。0.6.0 起 UI 调用返回服务回执；示教的 confirmationRequested 仅表示已请求用户确认。首次录制和探索需屏幕录制权限，真实点击还需要辅助功能权限。
 
 插件从本仓库 GitHub Release 下载运行包，按插件内 runtime.lock 固定的 SHA-256 校验，检查应用签名和版本后放入 `~/Library/Application Support/DexComputerUse/runtime`。临时签名，尚未通过 Apple 公证。若 macOS 阻止启动，请保留安全设置并核对来源。可用 `DEX_RUNTIME_HOME` 设置独立缓存，或将 `DEX_RUNTIME_ARCHIVE` 设为同版运行包的本地绝对路径再运行安装器，离线也会校验。启动 MCP 超时时先单独运行插件目录下的 `./dex status` 完成下载，再重连。使用插件前请核对宿主和语音服务的数据处理范围。
 
@@ -86,7 +99,7 @@ open output/cache-01/final.mp4
 
 本机听写使用 macOS 已有的语音能力。语音转文字、回复朗读可独立选择本机、豆包或 MOSS。选择云端后会把录音或朗读文本发给对应服务，可能产生费用。语音服务密钥存放在登录钥匙串。画板云端旁白另有开关。普通录屏仍使用指令链中明确提供的旁白。
 
-浮窗中的文字和听写指令提交后进入本机任务日志，可在处理前撤回。Dex 不在后台启动模型。让当前宿主使用 dex-explain 读取 `./dex inbox`，核对范围后执行，再用 `./dex complete <id> "结果"` 回填。任务记录可能含个人信息，请勿输入密码和密钥。
+浮窗中的文字和听写指令提交后进入本机任务日志，可在处理前撤回。Dex 不在后台启动模型。让当前宿主使用 dex-explain 读取 `./dex inbox`，核对范围，运行 `./dex claim <id>` 并保存返回的 token；领取成功后执行，再用 `./dex complete <id> "结果" <token>` 回填。不执行时用 `./dex release <id> <token>` 归还；领取有效期为 30 分钟。任务记录可能含个人信息，请勿输入密码和密钥。
 
 ## 手把手教 AI
 

@@ -16,36 +16,41 @@ import AppKit
   throw Failure("切换应用失败 " + bundle)
 }
 
-@MainActor func run(_ args: [String]) async throws {
+@MainActor func run(_ args: [String]) async throws -> JSON {
   if args[1] == "recognize" {
     guard args.count == 4, args[3] == "--online", let model = try Preferences.load().model else {
       throw Failure("请先在设置中启用 Live 页面识别，并显式指定 --online")
     }
     let data = try Recognition.file(URL(fileURLWithPath: args[2]))
     let text = try await Recognition.read(data, model: model)
-    let result = try JSONSerialization.data(withJSONObject: [
-      "model": model.id, "observation": text,
-    ])
-    print(String(decoding: result, as: UTF8.self))
-    return
+    return ["model": model.id, "observation": text]
   }
   let dir = URL(fileURLWithPath: args[2], isDirectory: true)
   if args[1] == "explore" {
     try await explore(dir)
-    return
+    return ["image": dir.appendingPathComponent("page.png").path]
   }
   let chain = try JSONDecoder().decode(
     Chain.self, from: Data(contentsOf: dir.appendingPathComponent("chain.json")))
+  guard !chain.steps.isEmpty, chain.steps.allSatisfy({ chain.pages[$0.page] != nil }) else { throw Failure("无效的指令链") }
+  if args[1] == "record" && chain.steps.contains(where: { chain.pages[$0.page]?.kind == "desktop" }) && !args.dropFirst(3).contains("--desktop") {
+    throw Failure("主屏录制需要 --desktop")
+  }
   var journal = Journal(goal: chain.title, mode: args[1], limit: chain.steps.count)
   var progress = 0
   do {
     try journal.update("准备讲解", step: 0)
     try await present(chain, dir, args, &journal, &progress)
     try journal.update(args[1] == "record" ? "录屏已保存" : "预览完成", step: progress, state: "done")
+    var result: JSON = ["id": journal.id, "steps": progress]
+    if args.contains("--control") && args[1] == "record" {
+      result["clicksPostedUnverified"] = chain.steps.indices.filter { chain.steps[$0].click != nil }.map { $0 + 1 }
+    }
+    return result
   } catch {
     try? journal.update(
       error.localizedDescription, step: progress,
-      state: error.localizedDescription == "用户取消" ? "cancelled" : "review")
+      state: Task.isCancelled || error.localizedDescription == "用户取消" ? "cancelled" : "review")
     throw error
   }
 }
@@ -142,8 +147,6 @@ import AppKit
           try await click(URL(fileURLWithPath: path), point)
           stage.pressed = stage.elapsed
           sent = true
-          print("step \(i+1) click posted (outcome unverified)")
-          fflush(stdout)
         }
         stage.needsDisplay = true
         try await Task.sleep(nanoseconds: 16_666_667)
@@ -163,84 +166,49 @@ import AppKit
 }
 
 @MainActor var renderer: InkRenderer?
-@MainActor var console: Console?
+@MainActor var service: DexService?
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in
   do {
-    var args = CommandLine.arguments
-    if args.count == 1 || args[1].hasPrefix("-psn") { args = [args[0], "settings", "display"] }
-    if args[1] == "--screen-ink" {
+    let args = CommandLine.arguments
+    if args.dropFirst().first == "--screen-ink" {
       renderer = InkRenderer()
       renderer?.start()
       return
     }
-    if args[1] == "inbox" {
-      let requests = Journal.list().filter { $0.state == "queued" }.map {
-        ["id": $0.id, "text": $0.goal, "mode": $0.mode]
+    let state = Console(.display, preferences: try Preferences.load())
+    let server = DexService(state)
+    guard try server.listen() else {
+      if args.dropFirst().first != "serve" {
+        DistributedNotificationCenter.default().postNotificationName(
+          .init("io.github.aninstein.dex.show"), object: Preferences.location.path, deliverImmediately: true)
       }
-      print(String(decoding: try JSONSerialization.data(withJSONObject: requests), as: UTF8.self))
       exit(0)
     }
-    if args[1] == "complete", args.count == 4 {
-      try Journal.complete(args[2], args[3])
-      exit(0)
+    service = server
+    let menu = NSMenu()
+    let applicationMenu = NSMenu()
+    applicationMenu.addItem(
+      withTitle: "退出 Dex", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    menu.addItem(withTitle: "Dex", action: nil, keyEquivalent: "").submenu = applicationMenu
+    let edit = NSMenu(title: "编辑")
+    for (title, key, action) in [
+      ("剪切", "x", "cut:"), ("复制", "c", "copy:"), ("粘贴", "v", "paste:"), ("全选", "a", "selectAll:"),
+    ] {
+      edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
     }
-    if args[1] == "learned", args.count == 4 {
-      try Journal.complete(args[2], "已保存技能 " + args[3] + "，待复跑验证", lesson: args[3])
-      exit(0)
+    menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit
+    NSApp.mainMenu = menu
+    state.start()
+    _ = DistributedNotificationCenter.default().addObserver(
+      forName: .init("io.github.aninstein.dex.show"), object: Preferences.location.path, queue: .main
+    ) { _ in Task { @MainActor in state.showSettings() } }
+    switch args.dropFirst().first {
+    case "serve": break
+    case "float": state.revealMini()
+    default: try await server.showSettings(args.count > 2 ? args[2] : "display")
     }
-    guard args.count >= 3 else { throw Failure("请从 dex 启动") }
-    if ["settings", "float", "board", "teach"].contains(args[1]) {
-      let destination = args[1] == "settings" ? SettingsTab(destination: args[2]) : .display
-      let state = Console(destination, preferences: try Preferences.load())
-      console = state
-      let menu = NSMenu()
-      let applicationMenu = NSMenu()
-      applicationMenu.addItem(
-        withTitle: "退出 Dex", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-      menu.addItem(withTitle: "Dex", action: nil, keyEquivalent: "").submenu = applicationMenu
-      let edit = NSMenu(title: "编辑")
-      for (title, key, action) in [
-        ("剪切", "x", "cut:"), ("复制", "c", "copy:"), ("粘贴", "v", "paste:"), ("全选", "a", "selectAll:"),
-      ] {
-        edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
-      }
-      menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit
-      NSApp.mainMenu = menu
-      state.start()
-      if args[1] == "teach" {
-        guard let id = try await state.teach(args[2], showHistory: false) else { exit(2) }
-        print(id)
-        exit(0)
-      }
-      if args[1] == "board" {
-        let plan =
-          args[2].isEmpty
-          ? InkPlan("open")
-          : try JSONDecoder().decode(
-            InkPlan.self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
-        guard !["save", "close"].contains(plan.kind) else { throw Failure("请在已打开的画板中保存或关闭") }
-        state.revealMini()
-        try ScreenInk.shared.show(plan)
-      } else if args[1] == "float" {
-        state.revealMini()
-      } else {
-        if !sharedDefaults.bool(forKey: "float.closed") { state.revealMini() }
-        state.showSettings()
-        try await Task.sleep(for: .milliseconds(300))
-        state.speechSettings = args[2] == "voice"
-        state.permissions = args[2] == "permissions"
-      }
-      return
-    }
-    if args[1] == "config" {
-      let prefs = try Preferences.load()
-      print(String(decoding: try JSONEncoder().encode(prefs), as: UTF8.self))
-      exit(0)
-    }
-    try await run(args)
-    exit(0)
   } catch {
     fputs("Dex: \(error.localizedDescription)\n", stderr)
     exit(1)

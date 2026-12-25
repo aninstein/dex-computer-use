@@ -41,6 +41,16 @@ enum SettingsTab: String, CaseIterable {
   @Published var draftKey = ""
   @Published var status = ""
   @Published var busy = false
+  var executing = false
+  var canTeach: Bool { teaching == nil && !busy && !boardActive && !reading && !taskAnimating && !executing }
+  var canStopService: Bool {
+    canTeach && draftKey.isEmpty && !speechSettings && !permissions &&
+      (try? Preferences.load()) == prefs && companion.composer.value.isEmpty
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    showSettings()
+    return true
+  }
   @Published var teaching: TeachingSession?
   private var teachingMenu: NSMenuItem?
   private var quitting = false
@@ -80,7 +90,7 @@ enum SettingsTab: String, CaseIterable {
   private var timer: Timer?
   private var visibleJob: String?
   private var lastStep: Int?
-  private var reading = false
+  private(set) var reading = false
   private var speakingTitle = "Live 页面识别"
   private var menuItem: NSStatusItem?
   private var detailsItem: NSMenuItem?
@@ -137,7 +147,7 @@ enum SettingsTab: String, CaseIterable {
     }
   }
   func teach(_ topic: String, showHistory: Bool = true) async throws -> String? {
-    guard teaching == nil, !busy, !boardActive, !reading, !taskAnimating else {
+    guard canTeach else {
       throw Failure("请先结束当前任务、朗读或画板")
     }
     let source = SpeechSource.input
@@ -205,7 +215,7 @@ enum SettingsTab: String, CaseIterable {
     ScreenInk.shared.configure()
   }
   func showInk(_ plan: InkPlan) {
-    guard teaching == nil else { return }
+    guard teaching == nil, !executing else { return }
     do { try ScreenInk.shared.show(plan) } catch { failure(error.localizedDescription) }
   }
   func failure(_ error: String) {
@@ -365,7 +375,7 @@ enum SettingsTab: String, CaseIterable {
     }
   }
   func inspectPage() {
-    guard !busy, teaching == nil else { return }
+    guard !busy, teaching == nil, !executing else { return }
     if boardActive {
       failure("请先关闭画板，再识别主屏。")
       return

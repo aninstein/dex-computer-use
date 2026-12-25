@@ -3,7 +3,7 @@ import AppKit
 import ScreenCaptureKit
 
 func cancelled() -> Bool {
-  CGEventSource.keyState(.combinedSessionState, key: 53)
+  Task.isCancelled || CGEventSource.keyState(.combinedSessionState, key: 53)
 }
 
 struct Failure: LocalizedError {

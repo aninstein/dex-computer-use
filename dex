@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 import teaching
+import service
 from timeline import join_takes, compile_chain, merge, read, write, require
 
 FROZEN = getattr(sys, "frozen", False)
@@ -76,6 +77,12 @@ def main():
     commands.add_parser("build")
     commands.add_parser("status", help="检查运行包和依赖，不操作桌面")
     commands.add_parser("mcp", help="启动 stdio MCP 服务")
+    commands.add_parser("service", help="管理本地 Dex 服务").add_argument("operation", choices=["start", "status", "stop"])
+    commands.add_parser("enqueue", help="提交宿主任务").add_argument("text")
+    commands.add_parser("claim", help="领取任务").add_argument("id")
+    release = commands.add_parser("release", help="归还任务")
+    release.add_argument("id")
+    release.add_argument("token")
     teach = commands.add_parser("teach", help="启动手把手示教，停止后返回宿主学习材料")
     teach.add_argument("topic", nargs="?", default="")
     teach.add_argument("--defer-learn", action="store_true", help=argparse.SUPPRESS)
@@ -94,6 +101,7 @@ def main():
     complete = commands.add_parser("complete", help="回填宿主执行结果")
     complete.add_argument("id")
     complete.add_argument("result")
+    complete.add_argument("token", nargs="?")
     commands.add_parser("float", help="打开常驻悬浮框")
     commands.add_parser("config", help="读取外观设置和已选模型，不包含密钥")
     recognize = commands.add_parser("recognize", help="仅将指定的截图交给已配置的在线模型识别")
@@ -124,6 +132,13 @@ def main():
     m.add_argument("directory", type=Path)
     args = parser.parse_args()
     action = args.action
+    def rpc(*parts):
+        result = service.call(build, *map(str, parts))
+        print(json.dumps(result, ensure_ascii=False))
+    if action == "service":
+        op = args.operation
+        print(json.dumps(service.call(build if op == "start" else None, "status" if op == "start" else op)))
+        return
     if action == "mcp":
         engine = str(node())
         os.execv(engine, [engine, str(ROOT / "bridge/mcp.mjs")])
@@ -138,44 +153,48 @@ def main():
                           "native": (ROOT / ("Dex.app" if FROZEN else ".build/Dex.app") / "Contents/MacOS/dex-stage").is_file(),
                           "playwright": (ROOT / "node_modules/playwright-core/package.json").is_file(),
                           "chrome": Path("/Applications/Google Chrome.app").exists(),
-                          "ffmpeg": present("ffmpeg"), "ffprobe": present("ffprobe")}))
+                          "ffmpeg": present("ffmpeg"), "ffprobe": present("ffprobe"),
+                          "service": service.call(None, "status")}))
         return
     if action in ("teach", "learn"):
         if action == "teach":
-            identifier = subprocess.check_output([build(), action, args.topic], text=True).strip()
-            # Asynchronous tool callers pick the matching inbox item before extraction.
+            result = service.call(build, action, args.topic, "defer" if args.defer_learn else "wait")
             if args.defer_learn:
+                print(json.dumps(result))
                 return
+            identifier = result["id"]
         else:
             identifier = teaching.wait_next() if args.wait else args.id
         print(json.dumps(teaching.prepare(identifier), ensure_ascii=False))
         return
     if action == "remember":
-        binary = build()
         path = teaching.remember(args.id, read(args.recipe))
-        subprocess.run([binary, "learned", args.id, path.parent.name], check=True)
+        service.call(build, "learned", args.id, path.parent.name)
         print(path)
         return
     if action == "learned":
         print(json.dumps(list(teaching.learned()), ensure_ascii=False))
         return
     if action == "board":
-        subprocess.run([build(), action, args.plan.resolve(strict=True) if args.plan else ""], check=True)
+        rpc(action, args.plan.resolve(strict=True) if args.plan else "")
         return
-    if action in ("inbox", "complete"):
-        subprocess.run([build(), action] + ([args.id, args.result] if action == "complete" else []), check=True)
+    if action in ("inbox", "float", "config"):
+        rpc(action)
         return
-    if action in ("settings", "float", "config"):
-        subprocess.run([build(), action, getattr(args, "tab", "display")], check=True)
+    if action in ("enqueue", "claim", "release", "complete", "settings"):
+        fields = {"enqueue": ("text",), "claim": ("id",), "release": ("id", "token"),
+                  "complete": ("id", "result", "token"), "settings": ("tab",)}
+        rpc(action, *(getattr(args, key) for key in fields[action] if getattr(args, key) is not None))
         return
     if action == "recognize":
-        subprocess.run([build(), action, args.image.resolve(strict=True), "--online"], check=True)
+        rpc(action, args.image.resolve(strict=True), "--online")
         return
     if action == "web":
         require((ROOT / "node_modules/playwright-core/package.json").exists(),
                 f"请先在 {ROOT} 执行 npm ci --ignore-scripts")
         cmd = [node(), ROOT / "browser.mjs", args.case, args.directory]
-        subprocess.run(cmd + (["--headed"] if args.headed else []), check=True)
+        with service.connection(build, "web"):
+            subprocess.run(cmd + (["--headed"] if args.headed else []), check=True)
         compile_chain((args.directory / "lesson.json").resolve())
         return
     if action == "build":
@@ -192,9 +211,8 @@ def main():
         write(args.destination, {"version": 1, "title": "讲解草稿", "pages": pages, "steps": steps})
         return
     if action == "explore":
-        binary = build()
         args.directory.mkdir(parents=True)
-        subprocess.run([binary, action, args.directory.resolve()], check=True)
+        rpc(action, args.directory.resolve())
         return
     if action == "join":
         join_takes(args.directory.resolve(), [path.resolve() for path in args.takes])
@@ -214,11 +232,10 @@ def main():
         return
     require(not apps or args.switch, "跨应用步骤需要 --switch")
     switch = ["--switch"] if args.switch else []
-    binary = build()
     if action == "preview":
         with tempfile.TemporaryDirectory() as tmp:
             write(Path(tmp) / "chain.json", plan)
-            subprocess.run([binary, "preview", tmp] + switch, check=True)
+            rpc("preview", tmp, *switch)
         return
     require(not desktop or args.desktop, "主屏录制需要 --desktop")
     require(not clicks or args.control, "真实点击需要 --control，预览不会点击")
@@ -231,7 +248,7 @@ def main():
             shutil.copyfile(source, target)
             step["audio"] = target.name
     write(folder / "chain.json", plan)
-    subprocess.run([binary, "record", folder] + switch + (["--control"] if args.control else []), check=True)
+    rpc("record", folder, *switch, *(["--control"] if args.control else []), *(["--desktop"] if args.desktop else []))
     if action == "produce":
         merge(folder)
 

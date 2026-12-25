@@ -24,18 +24,57 @@ struct Journal {
       return record
     }.sorted { $0.created < $1.created }
   }
-  static func queue(_ text: String) throws {
+  @discardableResult static func queue(_ text: String) throws -> String {
     guard !text.isEmpty, text.count <= 4000 else { throw Failure("指令限 4000 字") }
     var run = Journal(goal: text, mode: "inbox", limit: 1)
     try run.update("等待宿主读取，尚未执行", step: 0, state: "queued")
+    return run.id
+  }
+
+  static func inbox() -> [JSON] {
+    list().filter { $0.state == "queued" }.map { job in
+      ["id": job.id, "text": job.goal, "mode": job.mode,
+       "claimed": (job.claimUntil ?? 0) > Date.now.timeIntervalSince1970]
+    }
+  }
+
+  // All writers are serialized on the resident application's main actor.
+  private static func pending(_ id: String) throws -> JSON {
+    guard UUID(uuidString: id) != nil,
+          let item = try JSONSerialization.jsonObject(with: Data(contentsOf: path(id))) as? JSON,
+          item["state"] as? String == "queued", item["id"] as? String == id
+    else { throw Failure("没有待处理的指令") }
+    return item
+  }
+  static func claim(_ id: String) throws -> JSON {
+    var item = try pending(id)
+    guard item["mode"] as? String == "inbox" else { throw Failure("示教请使用 learn 和 remember") }
+    guard (item["claimUntil"] as? Double ?? 0) <= Date.now.timeIntervalSince1970
+    else { throw Failure("任务已被其他宿主领取") }
+    let token = UUID().uuidString
+    let until = Date.now.timeIntervalSince1970 + 1800
+    item["claimToken"] = token
+    item["claimUntil"] = until
+    try JSONSerialization.data(withJSONObject: item).write(to: path(id), options: .atomic)
+    return ["id": id, "token": token, "claimUntil": until]
+  }
+  static func release(_ id: String, _ token: String) throws {
+    var item = try pending(id)
+    guard item["claimToken"] as? String == token else { throw Failure("领取凭据不匹配") }
+    item.removeValue(forKey: "claimToken")
+    item.removeValue(forKey: "claimUntil")
+    try JSONSerialization.data(withJSONObject: item).write(to: path(id), options: .atomic)
   }
   static func complete(
-    _ id: String, _ result: String, cancelled: Bool = false, lesson: String? = nil
+    _ id: String, _ result: String, cancelled: Bool = false, lesson: String? = nil, token: String? = nil
   ) throws {
-    guard UUID(uuidString: id) != nil,
-      var item = try JSONSerialization.jsonObject(with: Data(contentsOf: path(id))) as? JSON,
-      item["state"] as? String == "queued"
-    else { throw Failure("没有待处理的指令") }
+    var item = try pending(id)
+    if !cancelled && item["claimToken"] as? String != token { throw Failure("领取凭据不匹配") }
+    if !cancelled, token != nil, (item["claimUntil"] as? Double ?? 0) <= Date.now.timeIntervalSince1970 {
+      throw Failure("领取已过期，请重新核对任务状态")
+    }
+    item.removeValue(forKey: "claimToken")
+    item.removeValue(forKey: "claimUntil")
     if !cancelled, item["mode"] as? String == "teach" {
       guard let lesson, lesson.range(of: "^[a-z0-9-]+$", options: .regularExpression) != nil else {
         throw Failure("请使用 dex remember 保存示教技能")

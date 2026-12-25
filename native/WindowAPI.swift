@@ -24,14 +24,15 @@ struct Job: Identifiable, Decodable {
   let sourceAgent, continuationOf: String?
   let duplex: Bool?
   let trace: [TraceEvent]?
-  let started, ended: Double?
+  let started, ended, claimUntil: Double?
 
   let limit, completed: Int
   let created: Double
   var active: Bool { state == "queued" || state == "running" }
 
   var label: String {
-    ["running": "进行中", "done": "已完成", "queued": "待宿主读取", "cancelled": "已取消", "review": "需核对"][state]
+    if state == "queued", (claimUntil ?? 0) > Date.now.timeIntervalSince1970 { return "宿主已领取" }
+    return ["running": "进行中", "done": "已完成", "queued": "待宿主读取", "cancelled": "已取消", "review": "需核对"][state]
       ?? state
   }
   var detail: String { result }

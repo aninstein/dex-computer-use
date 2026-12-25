@@ -10,7 +10,8 @@ const list = { type:'array', items:path, minItems:1, maxItems:500 }
 const flag = description => ({type:'boolean',description})
 const operations = {
   status:[], config:[], settings:['tab?'], float:[], board:['file?'], teach:['topic?'],
-  inbox:[], complete:['id','result'], learn:['id'], learned:[], remember:['id','file'],
+  inbox:[], enqueue:['text'], claim:['id'], release:['id','token'], complete:['id','result','token?'],
+  learn:['id'], learned:[], remember:['id','file'],
   web:['file','directory','headed?'], explore:['directory'], draft:['file','frames'],
   check:['file'], preview:['file','switch?'], record:['file','directory','switch?','desktop?','control?'],
   produce:['file','directory','switch?','desktop?','control?'], merge:['directory'],
@@ -19,7 +20,7 @@ const operations = {
 const properties = {
   op:{type:'string',enum:Object.keys(operations)},
   tab:{type:'string',enum:['display','voice','permissions','appearance','tasks','board','live','models']},
-  file:path, directory:path, frames:list, takes:list, id:string, result:string, topic:string,
+  file:path, directory:path, frames:list, takes:list, id:string, result:string, topic:string, text:string, token:string,
   switch:flag('Explicit permission to activate the named applications.'),
   control:flag('Explicit permission for verified physical clicks. Off by default.'),
   desktop:flag('Explicit permission to capture the entire main display. Off by default.'),
@@ -28,7 +29,7 @@ const properties = {
 }
 export const definition = {
   name:'dex_computer_use',
-  description:'Dex for macOS. Start with status. Read the matching dex skill. Use absolute paths. UI calls launch asynchronously. ' +
+  description:'Dex for macOS. Start with status. Read the matching dex skill. Use absolute paths. UI calls return the resident service response. ' +
     'teach opens a confirmation, use inbox after teaching then learn. explore captures the main display. ' +
     'Do not infer permission to upload images, record a desktop, switch apps or click. ' +
     'Operations (? optional): ' + Object.entries(operations).map(([k,v]) => k+'('+v.join(',')+')').join(', '),
@@ -56,7 +57,7 @@ export function command(args) {
       argv.push(...value)
     } else {
       if (typeof value!=='string' || !value.trim() || value.includes('\0') || (spec===path && !isAbsolute(value)) || (spec.enum && !spec.enum.includes(value))) throw Error('Missing or invalid '+key)
-      if (key==='topic' || key==='id') argv.push('--')
+      if (key==='topic' || key==='id' || key==='text') argv.push('--')
       argv.push(value)
     }
   }
@@ -66,17 +67,9 @@ export function command(args) {
 export function invoke(args,signal) {
   const argv=command(args)
   signal?.throwIfAborted()
-  const detached=['settings','float','board','teach'].includes(args.op)
   return new Promise((resolve,reject)=>{
-    const child=spawn(cli,argv,{detached:true,stdio:detached?'ignore':['ignore','pipe','pipe']})
+    const child=spawn(cli,argv,{detached:true,stdio:['ignore','pipe','pipe']})
     child.on('error',reject)
-    if (detached) {
-      child.once('spawn',()=>{
-        child.unref()
-        resolve({op:args.op,launched:true,pid:child.pid,...(args.op==='teach' && {next:'Wait for user confirmation and completion. Inspect inbox for the matching new teach entry, then learn(id).'})})
-      })
-      return
-    }
     let stdout='',stderr=''
     const cancel=()=>{try{process.kill(-child.pid,'SIGTERM')}catch{}}
     signal?.addEventListener('abort',cancel,{once:true})

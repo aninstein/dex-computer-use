@@ -1,6 +1,8 @@
 // Run after scripts/runtime.sh and python3 scripts/plugins.py. No user profile changes.
 import assert from 'node:assert/strict'
-import {execFileSync, spawn} from 'node:child_process'
+import {execFile, execFileSync, spawn} from 'node:child_process'
+import {promisify} from 'node:util'
+import {setTimeout as delay} from 'node:timers/promises'
 import {once} from 'node:events'
 import {realpathSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -49,6 +51,46 @@ async function check(folder, web=false) {
     assert.deepEqual(tools.map(t=>t.name),['dex_computer_use'])
     const status=(await call({op:'status'})).structuredContent.result
     assert.ok(status.packaged && status.native && status.playwright && status.version===version)
+    if (web) {
+      const cliAsync = (...args) => promisify(execFile)(cli,args,options).then(r=>JSON.parse(r.stdout.trim().split('\n').at(-1)))
+      assert.equal(status.service.running,false)
+      // 不同宿主并发请求显示悬浮球，两端均需收到同一个服务的回执。
+      const [a,b] = await Promise.all([call({op:'float'}),cliAsync('float')])
+      const resident = a.structuredContent.result
+      assert.equal(resident.pid,b.pid)
+      assert.ok(resident.floating && b.floating)
+      assert.deepEqual((await call({op:'config'})).structuredContent.result,await cliAsync('config'))
+      const job = await cliAsync('enqueue','双宿主验收')
+      const claims = await Promise.allSettled([
+        call({op:'claim',id:job.id}).then(reply=>{
+          if(reply.isError) throw Error(reply.content[0].text)
+          return reply.structuredContent.result
+        }),cliAsync('claim',job.id)])
+      assert.equal(claims.filter(r=>r.status==='fulfilled').length,1)
+      assert.match(claims.find(r=>r.status==='rejected').reason.message,/其他宿主领取/)
+      const token = claims.find(r=>r.status==='fulfilled').value.token
+      assert.equal((await call({op:'complete',id:job.id,result:'无凭据'})).isError,true)
+      await cliAsync('complete',job.id,'完成',token)
+      assert.deepEqual(await cliAsync('inbox'),[])
+      const quick = read(join(folder,'examples/cache.json'))
+      quick.steps = [{...quick.steps[0],seconds:2}]
+      const plan = join(home,'queue.json')
+      writeFileSync(plan,JSON.stringify(quick))
+      const previews = Promise.all([call({op:'preview',file:plan}),cliAsync('preview',plan)])
+      let queued = false
+      for (let i=0;i<40 && !queued;i++) {
+        const observed = await cliAsync('service','status')
+        queued = observed.active==='preview' && observed.waiting===1
+        if (!queued) await delay(40)
+      }
+      const [mcpPreview,cliPreview] = await previews
+      assert.ok(queued)
+      // preview 先返回指令链摘要，第二条才是执行回执。
+      const jobs = [mcpPreview.structuredContent.result.at(-1).id,cliPreview.id]
+        .map(id=>read(join(env.DEX_CONFIG_DIR,'tasks',id+'.json'))).sort((a,b)=>a.created-b.created)
+      assert.ok(jobs.every(job=>job.state==='done') && jobs[0].ended<=jobs[1].created)
+      console.log('CLI/MCP singleton, shared config, exclusive claim and sequential previews OK')
+    }
     const file=join(folder,'examples/cache.json')
     assert.equal((await call({op:'check',file})).structuredContent.result.steps,4)
     assert.equal((await call({op:'check',file,control:true})).isError,true)
@@ -131,5 +173,6 @@ try {
   assert.equal(readdirSync(cache).length,1)
   console.log('One shared runtime OK')
 } finally {
+  if (readdirSync(home).includes('config')) run(cli,'service','stop')
   rmSync(home,{recursive:true,force:true})
 }

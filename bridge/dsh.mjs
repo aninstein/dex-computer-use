@@ -18,8 +18,6 @@ export function apply(ctx) {
         throw Error('DSH 已禁用电脑输入')
       }
       // DSH invokes the same implementation as tools/call, without a second server.
-      // Finish installation before detaching a UI invocation on a cold machine.
-      if (['settings','float','board','teach'].includes(args.op)) await invoke({op:'status'},signal)
       return invoke(args, signal)
     },
     output: {

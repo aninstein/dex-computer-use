@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dex-computer-use",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Host-directed macOS walkthroughs with a configurable pointer, floating controls and optional online page recognition.",
   "license": "GPL-3.0-only",
   "repository": "https://github.com/aninstein/dex-computer-use",
