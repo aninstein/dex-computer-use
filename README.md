@@ -2,7 +2,7 @@
 
 用一支悬浮指针讲清跨应用操作，用魔法画板解释页面和业务逻辑。浏览器里的可重复操作交给 Playwright。
 
-宿主大模型负责探索、判断、选择点击位置、编排步骤和验收。Dex 不带模型、推理服务或自动重规划循环。需要全程离线时，选择本地推理的宿主并使用本地素材。插件本身无法决定宿主模型运行在哪里。
+宿主大模型负责探索、判断、选择点击位置、编排步骤和验收。Dex 不运行本地模型或自动重规划循环。可选的 Live 在线模型只识别页面。需要全程离线时，保持在线识别关闭，选择本地推理的宿主并使用本地素材。插件本身无法决定宿主模型运行在哪里。
 
 | 任务 | 执行方式 | 留下的结果 |
 | --- | --- | --- |
@@ -23,6 +23,28 @@ open output/cache-01/final.mp4
 ```
 
 首次启动自动编译 Swift。预览时可听已有旁白。录制时不采集麦克风、系统声音或系统鼠标，旁白在合成时加入。没有 audio 的示例为字幕版。按住 Esc 或在终端按 Ctrl+C 退出，未完整录制的目录不会自动合成。
+
+## 设置与悬浮框
+
+```sh
+./dex settings          # 外观与实时预览
+./dex settings live     # 在线页面识别
+./dex settings models   # 推荐列表和官方链接
+./dex float             # 常驻悬浮框
+./dex config            # 查看已保存的配置，不返回密钥
+```
+
+设置页复用实际演示画板。可以调整点阵、画面字幕、拖尾、指针大小、悬浮说明的开关和位置，以及悬浮框不透明度。保存后下次预览或录制生效。关闭画面字幕仍会生成 SRT。常驻框可打开设置、预览并识别主屏。关闭常驻框不影响录制流程。录制整个主屏前按需隐藏它。配置在 `~/Library/Application Support/DexComputerUse/settings.json`，与工作素材和插件版本分开保存。
+
+### 可选的 Live 页面识别
+
+默认关闭。只提供支持图片输入和文字输出的在线实时模型。推荐页仅列出 [GPT-Realtime-2.1 mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini) 和 [GPT-Realtime-2.1](https://developers.openai.com/api/docs/models/gpt-realtime-2.1) 的用途、ID 与官方链接。无本地模型、下载接口、聊天模型或自动操作权限。
+
+在 Live 页面选择模型并保存。密钥在 macOS 钥匙串中，环境变量 `DEX_OPENAI_API_KEY` 优先。不要将密钥写入指令链或发给宿主。独立使用 OpenAI API 可能产生费用。
+
+- 在常驻框点击取景框，确认预览图中没有敏感信息后再发送。每次只识别一张主屏截图。取消时不发送。
+- 在 CLI 中，只有明确授权在线识别该图片后才使用 `./dex recognize output/before/page.png --online`。该命令直接发送指定 PNG/JPEG 的缩放副本，返回只读的 model 和 observation。没有连续视频上传。服务端协议参见 [Realtime 图片输入和文本输出](https://developers.openai.com/api/docs/guides/realtime-conversations)。
+- 常规 explore、preview、record、produce 不会调用模型。识别结果可能出错，不得将返回文本直接当成指令链执行。
 
 ### 安装本地插件
 
@@ -104,6 +126,7 @@ record 只录制。produce 连续执行 record 和 merge。merge 读取录制目
 ./dex merge output/raw
 python3 -m unittest discover -s tests -v
 bash tests/web.sh
+bash tests/settings.sh
 ```
 
 另有显式真机测试 `bash tests/desktop.sh`，会在主屏运行两个临时测试应用、录屏、点击测试按钮、切换应用并验证旧截图被拒绝。只在允许操作的空闲桌面运行。

@@ -16,10 +16,12 @@ extension Stage {
     }
     let time = elapsed
     let p = position(time)
-    for i in 1...26 {
-      let a = Double(i) / 26
-      let t = time - (1 - a) * 0.24
-      stroke([position(t - 0.01), position(t)], blue.withAlphaComponent(a * 0.74), 6 * a)
+    if preferences.trail {
+      for i in 1...26 {
+        let a = Double(i) / 26
+        let t = time - (1 - a) * 0.24
+        stroke([position(t - 0.01), position(t)], blue.withAlphaComponent(a * 0.74), 6 * a)
+      }
     }
     let pulse = (time - (pressed ?? .infinity)) / 0.52
     if pulse > 0 && pulse < 1 {
@@ -29,7 +31,8 @@ extension Stage {
       blue.withAlphaComponent(1 - pulse).setStroke()
       circle.stroke()
     }
-    let shrink = pulse > 0 && pulse < 0.5 ? 1 - 0.22 * sin(2 * .pi * pulse) : 1
+    let pressScale = pulse > 0 && pulse < 0.5 ? 1 - 0.22 * sin(2 * .pi * pulse) : 1
+    let shrink = pressScale * preferences.pointerScale
     let shape = NSBezierPath()
     shape.move(to: p)
     for (x, y) in [(7.0, 34.0), (14, 24), (22, 36), (29, 31), (20, 19), (34, 17)] {
@@ -50,9 +53,10 @@ extension Stage {
     NSGradient(starting: NSColor(0x2873ff), ending: NSColor(0x773de8))?.draw(in: shape, angle: 58)
     if let label = step.label, time > 0.5 {
       let w = min(300, Double(label.count) * 17 + 36) * s
-      let x = min(bounds.width - w - 6 * s, max(6 * s, p.x + 32 * s))
+      let x = min(bounds.width - w - 6 * s, max(6 * s, p.x + 32 * s * preferences.pointerScale))
       let r = CGRect(
-        x: x, y: p.y + (p.y > bounds.height - 135 * s ? -53 : 29) * s, width: w, height: 37 * s)
+        x: x, y: p.y + (p.y > bounds.height - 160 * s ? -53 : 29 * preferences.pointerScale) * s,
+        width: w, height: 37 * s)
       box(r, blue, 11)
       text(label, r.insetBy(dx: 8 * s, dy: 0), 16, .white, .semibold, center: true)
     }

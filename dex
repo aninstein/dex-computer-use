@@ -45,6 +45,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("build")
+    settings = commands.add_parser("settings", help="打开页面、悬浮框和 Live 识别设置")
+    settings.add_argument("tab", choices=["display", "live", "models"], nargs="?", default="display")
+    commands.add_parser("float", help="打开常驻悬浮框")
+    commands.add_parser("config", help="读取外观设置和已选模型，不包含密钥")
+    recognize = commands.add_parser("recognize", help="仅将指定的截图交给已配置的在线模型识别")
+    recognize.add_argument("image", type=Path)
+    recognize.add_argument("--online", action="store_true", required=True, help="授权将本张图片发送给 OpenAI")
+
     web = commands.add_parser("web")
     web.add_argument("case", type=Path)
     web.add_argument("directory", type=Path)
@@ -69,6 +77,12 @@ def main():
     m.add_argument("directory", type=Path)
     args = parser.parse_args()
     action = args.action
+    if action in ("settings", "float", "config"):
+        subprocess.run([build(), action, getattr(args, "tab", "display")], check=True)
+        return
+    if action == "recognize":
+        subprocess.run([build(), action, args.image.resolve(strict=True), "--online"], check=True)
+        return
     if action == "web":
         require((ROOT / "node_modules/playwright-core/package.json").exists(),
                 f"请先在 {ROOT} 执行 npm ci --ignore-scripts")

@@ -16,11 +16,19 @@ import AppKit
   throw Failure("切换应用失败 " + bundle)
 }
 
-func cancelled() -> Bool {
-  CGEventSource.keyState(.combinedSessionState, key: 53)
-}
-
 @MainActor func run(_ args: [String]) async throws {
+  if args[1] == "recognize" {
+    guard args.count == 4, args[3] == "--online", let model = try Preferences.load().model else {
+      throw Failure("请先在设置中启用 Live 页面识别，并显式指定 --online")
+    }
+    let data = try Recognition.file(URL(fileURLWithPath: args[2]))
+    let text = try await Recognition.read(data, model: model)
+    let result = try JSONSerialization.data(withJSONObject: [
+      "model": model.id, "observation": text,
+    ])
+    print(String(decoding: result, as: UTF8.self))
+    return
+  }
   let dir = URL(fileURLWithPath: args[2], isDirectory: true)
   if args[1] == "explore" {
     try await explore(dir)
@@ -49,6 +57,7 @@ func cancelled() -> Bool {
   panel.hasShadow = false
   panel.hidesOnDeactivate = false
   let stage = Stage(chain, frame: CGRect(origin: .zero, size: frame.size))
+  stage.preferences = try Preferences.load()
   panel.contentView = stage
   if let first = chain.steps.first?.app, switching { try await activateApplication(first) }
   try stage.enter(0)
@@ -114,12 +123,39 @@ func cancelled() -> Bool {
   }
 }
 
+@MainActor var console: Console?
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in
   do {
     guard CommandLine.arguments.count >= 3 else { throw Failure("请从 dex 启动") }
-    try await run(CommandLine.arguments)
+    let args = CommandLine.arguments
+    if args[1] == "settings" || args[1] == "float" {
+      let state = Console(
+        SettingsTab(rawValue: args[2]) ?? .display, preferences: try Preferences.load())
+      console = state
+      let menu = NSMenu()
+      let applicationMenu = NSMenu()
+      applicationMenu.addItem(
+        withTitle: "退出 Dex", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+      menu.addItem(withTitle: "Dex", action: nil, keyEquivalent: "").submenu = applicationMenu
+      let edit = NSMenu(title: "编辑")
+      for (title, key, action) in [
+        ("剪切", "x", "cut:"), ("复制", "c", "copy:"), ("粘贴", "v", "paste:"), ("全选", "a", "selectAll:"),
+      ] {
+        edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+      }
+      menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit
+      NSApp.mainMenu = menu
+      if args[1] == "float" { state.togglePanel() } else { state.showSettings() }
+      return
+    }
+    if args[1] == "config" {
+      let prefs = try Preferences.load()
+      print(String(decoding: try JSONEncoder().encode(prefs), as: UTF8.self))
+      exit(0)
+    }
+    try await run(args)
     exit(0)
   } catch {
     fputs("Dex: \(error.localizedDescription)\n", stderr)

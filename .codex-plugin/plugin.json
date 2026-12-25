@@ -1,7 +1,7 @@
 {
   "name": "dex-computer-use",
-  "version": "0.1.0",
-  "description": "Host-directed macOS walkthroughs with annotated pointers, diagrams, screen recording and narration.",
+  "version": "0.2.0",
+  "description": "Host-directed macOS walkthroughs with a configurable pointer, floating controls and optional online page recognition.",
   "license": "MIT",
   "repository": "https://github.com/aninstein/dex-computer-use",
   "interface": {

@@ -2,6 +2,10 @@ import AVFoundation
 import AppKit
 import ScreenCaptureKit
 
+func cancelled() -> Bool {
+  CGEventSource.keyState(.combinedSessionState, key: 53)
+}
+
 struct Failure: LocalizedError {
   let errorDescription: String?
   init(_ message: String) { errorDescription = message }
@@ -48,24 +52,29 @@ struct Reference: Codable {
   let content = try await SCShareableContent.excludingDesktopWindows(
     false, onScreenWindowsOnly: true)
   guard let screen = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
-    throw Failure("主屏幕不可用")
+    throw Failure("无法读取主屏幕，请检查是否已解锁和授予屏幕录制权限")
   }
   return (content, screen)
 }
 
-@MainActor func observe() async throws -> (Reference, CGImage) {
-  let (content, screen) = try await display()
+@MainActor func pageSnapshot(_ content: SCShareableContent, _ screen: SCDisplay) async throws
+  -> CGImage
+{
   let own = content.windows.filter { $0.owningApplication?.processID == getpid() }
   let filter = SCContentFilter(display: screen, excludingWindows: own)
   let config = SCStreamConfiguration()
   config.showsCursor = false
   config.width = screen.width
   config.height = screen.height
+  return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+}
+
+@MainActor func observe() async throws -> (Reference, CGImage) {
+  let (content, screen) = try await display()
   guard let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier else {
     throw Failure("未识别前台应用")
   }
-  let image = try await SCScreenshotManager.captureImage(
-    contentFilter: filter, configuration: config)
+  let image = try await pageSnapshot(content, screen)
   guard app == NSWorkspace.shared.frontmostApplication else { throw Failure("前台应用已变化") }
   return (
     Reference(

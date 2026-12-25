@@ -49,6 +49,7 @@ let coral = NSColor(0xf34e35)
 
 final class Stage: NSView {
   override var isFlipped: Bool { true }
+  var preferences = Preferences()
   let chain: Chain
   var pressed: Double?
   var index = 0
@@ -150,10 +151,12 @@ final class Stage: NSView {
     let s = scale
     NSColor(0xf5f6f2).setFill()
     bounds.fill()
-    NSColor(0xd4dcd8).setFill()
-    for x in stride(from: 16 * s, to: bounds.width, by: 25 * s) {
-      for y in stride(from: 16 * s, to: bounds.height, by: 25 * s) {
-        NSBezierPath(ovalIn: CGRect(x: x, y: y, width: 1.8 * s, height: 1.8 * s)).fill()
+    if preferences.grid {
+      NSColor(0xd4dcd8).setFill()
+      for x in stride(from: 16 * s, to: bounds.width, by: 25 * s) {
+        for y in stride(from: 16 * s, to: bounds.height, by: 25 * s) {
+          NSBezierPath(ovalIn: CGRect(x: x, y: y, width: 1.8 * s, height: 1.8 * s)).fill()
+        }
       }
     }
     box(rect(52, 45, 47, 47), ink, 13)
@@ -243,15 +246,18 @@ final class Stage: NSView {
       )
     }
     let s = scale
-    if let note = step.note {
-      let right = (step.point?[0] ?? 0) < 0.62 || page.kind == "board"
+    if preferences.notes, let note = step.note {
+      let right =
+        preferences.corner == .right
+        || (preferences.corner == .auto && ((step.point?[0] ?? 0) < 0.62 || page.kind == "board"))
       let r = CGRect(
         x: right ? bounds.width - 368 * s : 30 * s, y: 36 * s, width: 338 * s, height: 60 * s)
-      box(r, NSColor(0x103c38, 0.97), 16)
+      box(r, NSColor(0x103c38, preferences.opacity), 16)
       text(note, r.insetBy(dx: 18 * s, dy: 3 * s), 18, NSColor(0xbeffe3), .semibold, center: true)
     }
     for m in step.marks ?? [] { annotate(m) }
     if let p = step.point { pointer(xy(p)) }
+    guard preferences.captions else { return }
     let w = min(1140 * s, bounds.width - 48 * s)
     let lift = (step.point?.last ?? 0) > 0.82
     let r = CGRect(
