@@ -75,16 +75,48 @@ import AppKit
     console.togglePanel()
     precondition(console.floating && controls.panel.isVisible)
     try await snapshot(controls.panel, root, "teaching")
+    controls.teachingCaption("示教中 · 空闲 3 秒后结束", "申请十件超过库存，改为八件再检查。")
+    try await snapshot(controls.panel, root, "idle")
     controls.onStop?()
     console.teaching = nil
     controls.finish()
+    var idle = TeachingIdle(start: 100)
+    precondition(
+      TeachingIdle.inputs.contains(.mouseMoved) && TeachingIdle.inputs.contains(.keyDown))
+    precondition(TeachingIdle.inputAge() >= 0)
+    precondition(idle.remaining(at: 109.999, inputAge: 1000) == 1)
+    precondition(idle.remaining(at: 110, inputAge: 1000) == 0)
+    precondition(idle.remaining(at: 115, inputAge: 0.05) == 10)
+    precondition(idle.remaining(at: 116, inputAge: 9.8) == 1)
+    precondition(idle.remaining(at: 116.2, inputAge: 10) == 0)
+    idle.transcript("检查", final: false, at: 117)
+    idle.transcript("检查库存", final: false, at: 123)
+    idle.transcript("检查库存。", final: true, at: 125)
+    idle.transcript("   ", final: false, at: 131)
+    precondition(idle.remaining(at: 132, inputAge: 25) == 1)
+    precondition(idle.remaining(at: 133, inputAge: 30) == 0)
+    idle.transcript("口述下一步", final: true, at: 135)
+    precondition(idle.remaining(at: 136, inputAge: 40) == 9)
+    let empty = LessonLog(root, origin: 5)
+    try empty.publish(
+      "test", topic: "空闲", provider: "system", audioStart: 5, end: 15, timedOut: true)
+    let meta =
+      try JSONSerialization.jsonObject(
+        with: Data(contentsOf: root.appendingPathComponent("session.json"))) as! JSON
+    precondition(
+      meta["stopReason"] as? String == "idleTimeout" && meta["durationMs"] as? Int == 10000)
     let log = LessonLog(root, origin: 5)
     try log.words("申请实", interval: nil)
-    try log.words("申请十件", interval: nil)
+    try log.words("申请十件", interval: nil, partialInterval: 5.25...6.0)
+    let live =
+      try JSONSerialization.jsonObject(
+        with: Data(contentsOf: root.appendingPathComponent("live.json"))) as! JSON
+    precondition(live["source"] as? String == "microphone" && live["endMs"] as? Int == 1000)
     precondition(log.captions.isEmpty)
     try log.words("申请十件", interval: 5.25...6.5)
     precondition(
       log.captions.count == 1 && log.captions[0].startMs == 250 && log.captions[0].endMs == 1500)
+    precondition(log.captions[0].source == "microphone")
     let anchor = controls.panel.frame.midX
     controls.toggleBall()
     if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

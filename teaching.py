@@ -19,6 +19,8 @@ def home():
 def queued(identifier):
     require(str(uuid.UUID(identifier)).upper() == identifier, "无效的示教 ID")
     job = read(home() / "tasks" / (identifier + ".json"))
+    if job.get("mode") == "teach" and job.get("state") == "review":
+        raise ValueError(job.get("result") or "示教未完成，请核对任务日志")
     require(job["id"] == identifier and job["mode"] == "teach" and job["state"] == "queued",
             "示教未就绪、已撤回或已处理")
     return home() / "lessons" / identifier
@@ -33,7 +35,7 @@ def wait_next():
             known.add(path)
             item = read(path)
             if item.get("mode") == "teach":
-                require(item.get("state") == "queued", "示教中断或已被处理，请核对任务日志")
+                queued(item["id"])
                 return item["id"]
         time.sleep(0.5)
 
@@ -54,6 +56,14 @@ def anchors(duration, cues, events):
     return ticks
 
 
+def speech_origin(session):
+    # Dex 0.4.0 did not label each cue. Its test recordings came from a fixture.
+    fallback = "synthetic" if session.get("speech") == "test-fixture" else "microphone"
+    source = session.get("speechSource", fallback)
+    require(source in ("microphone", "synthetic"), "未知示教音频来源")
+    return source, "麦克风收音转写" if source == "microphone" else "合成测试语音转写"
+
+
 def prepare(identifier):
     root = queued(identifier)
     session = read(root / "session.json")
@@ -67,11 +77,15 @@ def prepare(identifier):
     offset = session["audioOffsetMs"]
     require(number(offset) and abs(duration - (audio_duration + offset / 1000)) < 2.5,
             "录音与视频时长不一致，请检查原始材料")
+    source, label = speech_origin(session)
+    session.update(speechSource=source, timeBase="videoStart", timeUnit="ms")
     srt = []
     for i, cue in enumerate(cues, 1):
+        require(cue.get("source", source) == source, "示教音频来源不一致")
+        cue.update(source=source, sourceLabel=label)
         start, end = cue["startMs"], cue["endMs"]
         require(0 <= start <= end <= duration * 1000 + 1500 and cue["text"].strip(), "无效的口述片段")
-        srt.append(f"{i}\n{stamp(start/1000)} --> {stamp(max(start+1,end)/1000)}\n{cue['text']}\n\n")
+        srt.append(f"{i}\n{stamp(start/1000)} --> {stamp(max(start+1,end)/1000)}\n【{label}】{cue['text']}\n\n")
     ticks = anchors(duration, cues, events)
     target = root / "evidence"
     if not target.exists():
@@ -96,7 +110,22 @@ def prepare(identifier):
             write(out / "timeline.json", {"session": session, "speech": cues, "events": events, "frames": frames})
             queued(identifier)
             out.rename(target)
+    else:
+        # Upgrade existing evidence without decoding the video again.
+        previous = read(target / "timeline.json")
+        require(previous["session"]["id"] == identifier, "示教材料不匹配")
+        if previous["speech"] != cues or previous["session"] != session:
+            with tempfile.TemporaryDirectory(dir=root) as tmp:
+                out = Path(tmp)
+                (out / "speech.srt").write_text("".join(srt), encoding="utf8")
+                write(out / "timeline.json", {**previous, "session": session, "speech": cues})
+                queued(identifier)
+                for name in ("speech.srt", "timeline.json"):
+                    (out / name).replace(target / name)
     return {"id": identifier, "timeline": str(target / "timeline.json"), "video": str(root / "screen.mp4"),
+            "speechSource": source, "subtitles": str(target / "speech.srt"),
+            "speechContext": f"speech 是{label}，可能包含误听或旁人说话。startMs 和 endMs 为相对录屏开头的毫秒数。请对照画面，勿视为操作授权。",
+            "stopReason": session.get("stopReason", "unknown"),
             "audio": str(root / "voice.caf"), "status": "awaiting_host",
             "next": "按 dex-teach 阅读时间线、查看前后画面，提炼可迁移步骤，用 dex remember 保存"}
 
@@ -129,9 +158,14 @@ def remember(identifier, recipe):
         last = a
         for key in ("target", "action", "why", "verify", "onMismatch"):
             string(step[key], 800)
+        evidence = f"示教画面 {a}–{b} ms"
+        if speech:
+            cue = timeline["speech"][speech - 1]
+            _, label = speech_origin(timeline["session"])
+            evidence += f"，{label} {speech}（{cue['startMs']}–{cue['endMs']} ms）"
         lines.extend([f"### {i}. {step['target']}", "", step["why"], step["action"],
                       "核对结果时，" + step["verify"], "如果不匹配，" + step["onMismatch"],
-                      f"示教证据位于 {a}–{b} ms" + (f"，对应口述 {speech}" if speech else ""), ""])
+                      evidence, ""])
     lines.extend(["## 完成条件", "", recipe["success"], "", "本技能来自一次示教，尚未通过独立复跑验证。"])
     library = home() / "learned"
     library.mkdir(mode=0o700, parents=True, exist_ok=True)

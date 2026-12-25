@@ -46,7 +46,7 @@ import AppKit
     let capture = Recorder()
     let start = try await capture.start(
       panel, desktop: false, url: dir.appendingPathComponent("screen.mp4"), teaching: true)
-    let log = LessonLog(dir, origin: start)
+    let log = LessonLog(dir, origin: start, source: "synthetic")
     let recognition = Task {
       try await recognizer.recognize(contextualStrings: ["申请", "库存"]) { value in
         try? log.words(value, interval: nil)
@@ -73,13 +73,35 @@ import AppKit
         - AVAudioTime.seconds(forHostTime: mach_absolute_time() - clock)
       if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
     }
-    let end = CACurrentMediaTime()
+    let speechEnd = CACurrentMediaTime()
     recognizer.finish()
+    let final = try await recognition.value
+    try log.words(final, interval: AVAudioTime.seconds(forHostTime: clock)...speechEnd)
+    // Keep recording only the isolated fixture while simulating zero keyboard/mouse activity.
+    let lastWords = CACurrentMediaTime()
+    var idle = TeachingIdle(start: start)
+    idle.transcript(final, final: true, at: lastWords)
+    let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+    silence.frameLength = 1024
+    for channel in 0..<Int(format.channelCount) {
+      silence.floatChannelData![channel].update(repeating: 0, count: 1024)
+    }
+    var frames = source.length
+    while idle.remaining(at: CACurrentMediaTime(), inputAge: .infinity) > 0 {
+      audio.append(silence, AVAudioTime(hostTime: mach_absolute_time()))
+      frames += 1024
+      let delay =
+        Double(frames) / format.sampleRate
+        - AVAudioTime.seconds(forHostTime: mach_absolute_time() - clock)
+      if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+    }
+    let end = CACurrentMediaTime()
+    precondition((10..<10.5).contains(end - lastWords))
     let offset = try audio.close()
     try await capture.stop()
-    let final = try await recognition.value
-    try log.words(final, interval: offset...end)
-    try log.publish(job.id, topic: job.goal, provider: "test-fixture", audioStart: offset, end: end)
+    try log.publish(
+      job.id, topic: job.goal, provider: "test-fixture", audioStart: offset, end: end,
+      timedOut: true)
     try job.update("等待宿主学习", step: 0, state: "queued")
     print(job.id)
   }

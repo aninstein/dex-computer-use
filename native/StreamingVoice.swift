@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import QuartzCore
 import Speech
 
 // The engine keeps one input tap for the session. Rotate the recognition
@@ -66,6 +67,11 @@ struct VoiceActivity {
   private var pending: Task<Void, Never>?
   private var queued = 0
   private var firstSound = 0.0
+  private var lastAudio: Double?
+  private var utterance: ClosedRange<Double> {
+    let start = carryStart ?? firstSound
+    return start...max(start, lastAudio ?? gate.lastSound)
+  }
   private(set) var interval: ClosedRange<Double>?
   private var draining = false
   var onset: () -> Void = {}
@@ -99,7 +105,7 @@ struct VoiceActivity {
   private var carryStart: Double?
   private var startedAt = 0.0
   private var errors = 0
-  private var now: Double { ProcessInfo.processInfo.systemUptime }
+  private var now: Double { CACurrentMediaTime() }
 
   func prepare() async throws {
     if source != .system {
@@ -158,12 +164,16 @@ struct VoiceActivity {
     }
     node.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, pipe] buffer, time in
       archive.append(buffer, time)
+      let captured =
+        time.isHostTimeValid
+        ? AVAudioTime.seconds(forHostTime: time.hostTime) : CACurrentMediaTime()
       let rms = pipe.append(buffer)
       Task { @MainActor in
         guard let self, self.engine != nil, !self.draining else { return }
-        let time = self.now
+        let time = captured
         let first = self.gate.hear(rms, at: time)
         if first || (self.gate.started && self.gate.lastSound == time) {
+          self.lastAudio = time
           self.sound(at: time, first: first)
         }
       }
@@ -224,7 +234,8 @@ struct VoiceActivity {
       failed()
       return
     }
-    let range = firstSound...max(firstSound, gate.lastSound)
+    let range = utterance
+    lastAudio = nil
     let wave = cloud.take()
     gate = VoiceActivity()
     silent = false
@@ -271,8 +282,7 @@ struct VoiceActivity {
   }
 
   private func finish() {
-    let start = carryStart ?? firstSound
-    interval = start...max(start, gate.lastSound)
+    interval = utterance
     carryStart = nil
     let final = text
     carry = ""
@@ -296,6 +306,7 @@ struct VoiceActivity {
     let first = gate.transcript(at: time)
     sound(at: time, first: first)
     text = carry + value
+    interval = utterance
     words(text, false)
   }
 
@@ -306,6 +317,7 @@ struct VoiceActivity {
     gate = VoiceActivity()
     silent = false
     startedAt = now
+    if carry.isEmpty { lastAudio = nil }
     text = carry
     if cloud != nil { return }
     if !carry.isEmpty { _ = gate.transcript(at: startedAt) }

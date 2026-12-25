@@ -38,7 +38,40 @@ final class LessonAudio: @unchecked Sendable {
   }
 }
 
+// Only read the elapsed time since input. No key codes or typed values leave macOS.
+struct TeachingIdle {
+  static let limit: TimeInterval = 10
+  static let inputs: [CGEventType] = [
+    .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown,
+    .otherMouseUp,
+    .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp,
+    .flagsChanged,
+  ]
+  static func inputAge() -> Double {
+    inputs.reduce(Double.infinity) {
+      min($0, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $1))
+    }
+  }
+  private var lastProgress: Double
+  private var partial = ""
+  init(start: Double) { lastProgress = start }
+  mutating func transcript(_ value: String, final: Bool, at time: Double) {
+    let words = value.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    // Repeated hypotheses and finalization of the same text do not buy extra time.
+    if !words.isEmpty && words != partial {
+      lastProgress = time
+      partial = words
+    }
+    if final { partial = "" }
+  }
+  func remaining(at time: Double, inputAge: Double) -> Int {
+    let idle = max(0, min(time - lastProgress, inputAge))
+    return max(0, Int(ceil(Self.limit - idle)))
+  }
+}
+
 struct LessonCue: Codable {
+  let source: String
   let startMs, endMs: Int
   let text: String
 }
@@ -55,20 +88,28 @@ struct LessonEvent: Codable {
   let origin: Double
   var captions = [LessonCue]()
   var events = [LessonEvent]()
-  private var lastText = ""
-  init(_ root: URL, origin: Double) {
+  private let source: String
+  init(_ root: URL, origin: Double, source: String = "microphone") {
+    self.source = source
     self.root = root
     self.origin = origin
   }
   func ms(_ t: Double) -> Int { max(0, Int((t - origin) * 1000)) }
-  func words(_ value: String, interval: ClosedRange<Double>?) throws {
+  func words(
+    _ value: String, interval: ClosedRange<Double>?, partialInterval: ClosedRange<Double>? = nil
+  ) throws {
+    guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     if let interval, !value.isEmpty {
       captions.append(
-        LessonCue(startMs: ms(interval.lowerBound), endMs: ms(interval.upperBound), text: value))
+        LessonCue(
+          source: source, startMs: ms(interval.lowerBound), endMs: ms(interval.upperBound),
+          text: value))
     }
-    lastText = interval == nil ? value : ""
+    let now = CACurrentMediaTime()
+    let span = interval ?? partialInterval ?? (now...now)
     try JSONSerialization.data(withJSONObject: [
-      "atMs": ms(CACurrentMediaTime()), "partial": lastText, "finalCount": captions.count,
+      "source": source, "startMs": ms(span.lowerBound), "endMs": ms(span.upperBound),
+      "atMs": ms(now), "partial": interval == nil ? value : "", "finalCount": captions.count,
     ])
     .write(to: root.appendingPathComponent("live.json"), options: .atomic)
     if interval != nil {
@@ -76,12 +117,21 @@ struct LessonEvent: Codable {
         to: root.appendingPathComponent("transcript.json"), options: .atomic)
     }
   }
-  func publish(_ id: String, topic: String, provider: String, audioStart: Double, end: Double)
+  func publish(
+    _ id: String, topic: String, provider: String, audioStart: Double, end: Double,
+    timedOut: Bool = false
+  )
     throws
   {
-    guard !captions.isEmpty else { throw Failure("没有识别到口述，素材保留在本机，请检查听写设置") }
+    if captions.isEmpty {
+      try JSONEncoder().encode(captions).write(
+        to: root.appendingPathComponent("transcript.json"), options: .atomic)
+    }
     let info: JSON = [
       "version": 1, "id": id, "topic": topic, "speech": provider,
+      "speechSource": source, "timeBase": "videoStart", "timeUnit": "ms",
+      "stopReason": timedOut ? "idleTimeout" : "manual",
+      "idleTimeoutMs": Int(TeachingIdle.limit * 1000),
       "durationMs": ms(end), "audioOffsetMs": Int((audioStart - origin) * 1000),
       "video": "screen.mp4", "audio": "voice.caf", "transcript": "transcript.json",
       "events": "events.json",
@@ -101,6 +151,8 @@ struct LessonEvent: Codable {
   private let voice: StreamingVoice
   private var job: Journal
   private var stopping = false
+  private(set) var result = ""
+  private var idle = TeachingIdle(start: 0)
   private var issue: Error?
   private var monitor: Any?
   private var lastApp = ""
@@ -180,13 +232,19 @@ struct LessonEvent: Codable {
       guard !stopping else { throw Failure("已取消示教") }
       voice.words = { [weak self] text, final in
         guard let self else { return }
+        self.idle.transcript(text, final: final, at: CACurrentMediaTime())
         self.caption = text
-        do { try log.words(text, interval: final ? self.voice.interval : nil) } catch {
+        do {
+          try log.words(
+            text, interval: final ? self.voice.interval : nil, partialInterval: self.voice.interval)
+        } catch {
           self.fail(error)
         }
       }
       voice.failed = { [weak self] in self?.fail(Failure("听写中断，请检查语音来源和权限")) }
       try voice.start(archive: audio)
+      idle = TeachingIdle(start: origin)
+      var timedOut = false
       recording = true
       onStart()
       monitor = NSEvent.addGlobalMonitorForEvents(matching: [
@@ -206,14 +264,25 @@ struct LessonEvent: Codable {
           throw Failure("主屏变更或已锁屏，示教已中断")
         }
         observe(log)
-        let seconds = log.ms(CACurrentMediaTime()) / 1000
-        controls.teachingCaption(
-          String(format: "示教中 · 录屏 + 收音  %02d:%02d", seconds / 60, seconds % 60), caption)
+        let now = CACurrentMediaTime()
+        let left = idle.remaining(at: now, inputAge: TeachingIdle.inputAge())
+        if left == 0 {
+          timedOut = true
+          stop()
+          break
+        }
+        let seconds = log.ms(now) / 1000
+        let title =
+          left <= 3
+          ? "示教中 · 空闲 \(left) 秒后结束"
+          : String(format: "示教中 · 录屏 + 收音  %02d:%02d", seconds / 60, seconds % 60)
+        controls.teachingCaption(title, caption)
         try await Task.sleep(for: .milliseconds(100))
       }
       let end = CACurrentMediaTime()
       recording = false
-      controls.showActivity("正在保存示教", detail: "正在整理最后一句口述", learning: false)
+      controls.showActivity(
+        timedOut ? "空闲 10 秒，自动结束示教" : "正在保存示教", detail: "正在整理最后一句口述", learning: false)
       onStart()
       async let finishVideo: Void = recorder.stop()
       await voice.finishTeaching()
@@ -222,8 +291,11 @@ struct LessonEvent: Codable {
       try await finishVideo
       if let issue { throw issue }
       try log.publish(
-        job.id, topic: job.goal, provider: voice.source.rawValue, audioStart: audioStart, end: end)
-      try job.update("示教材料就绪，等待宿主学习", step: 0, state: "queued")
+        job.id, topic: job.goal, provider: voice.source.rawValue, audioStart: audioStart, end: end,
+        timedOut: timedOut)
+      let prefix = timedOut ? "空闲 10 秒，示教已自动结束。" : ""
+      result = prefix + (log.captions.isEmpty ? "未识别到口述，素材仅保留在本机，未交给宿主学习。" : "示教已保存，等待宿主学习。")
+      try job.update(result, step: 0, state: log.captions.isEmpty ? "review" : "queued")
       return job.id
     } catch {
       voice.stop()

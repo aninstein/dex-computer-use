@@ -23,7 +23,7 @@ class TeachingTests(unittest.TestCase):
         write(self.path, {"id": self.id, "mode": "teach", "state": "queued"})
         evidence = self.root / "lessons" / self.id / "evidence"
         evidence.mkdir(parents=True)
-        write(evidence / "timeline.json", {"session": {"id": self.id}, "speech": [{"text": "库存"}],
+        write(evidence / "timeline.json", {"session": {"id": self.id}, "speech": [{"text": "库存", "startMs": 120, "endMs": 650}],
                                            "frames": [{"ms": 0}, {"ms": 750}]})
         self.recipe = {"name": "stock-limit", "description": "检查可用量", "inputs": "库存和申请数量",
                        "success": "检查通过", "steps": [{"target": "申请数量", "action": "核对数量",
@@ -33,6 +33,7 @@ class TeachingTests(unittest.TestCase):
     def test_recall(self):
         path = teaching.remember(self.id, self.recipe)
         self.assertIn("0–750 ms", path.read_text())
+        self.assertIn("麦克风收音转写 1（120–650 ms）", path.read_text())
         self.assertEqual(path, teaching.remember(self.id, self.recipe))
         saved = list(teaching.learned())
         self.assertEqual(saved[0]["lesson"], self.id)
@@ -41,6 +42,20 @@ class TeachingTests(unittest.TestCase):
         self.recipe["inputs"] = "变化"
         with self.assertRaises(ValueError):
             teaching.remember(self.id, self.recipe)
+
+    def test_upgrade_cached_speech_and_distinguish_test_audio(self):
+        folder = teaching.queued(self.id)
+        write(folder / "session.json", {"id": self.id, "version": 1, "speech": "system", "audioOffsetMs": 0})
+        write(folder / "events.json", [])
+        write(folder / "transcript.json", [{"startMs": 120, "endMs": 650, "text": "检查库存"}])
+        with patch("teaching.probe", side_effect=[(1, ["video"]), (1, ["audio"])]):
+            data = teaching.prepare(self.id)
+        self.assertIn("麦克风收音转写", data["speechContext"])
+        cue = read(Path(data["timeline"]))["speech"][0]
+        self.assertEqual((cue["source"], cue["startMs"], cue["endMs"]), ("microphone", 120, 650))
+        self.assertIn("00:00:00,120 --> 00:00:00,650\n【麦克风收音转写】检查库存",
+                      Path(data["subtitles"]).read_text())
+        self.assertEqual(teaching.speech_origin({"speech": "test-fixture"})[0], "synthetic")
 
     def test_no_unseen_frame_or_utterance(self):
         for key, value in (("beforeMs", 10), ("afterMs", 0), ("speech", 2), ("onMismatch", "")):
@@ -64,8 +79,9 @@ class TeachingTests(unittest.TestCase):
         self.assertEqual((len(many), many[0], many[-1]), (96, 0, 14399))
 
     def test_wait_ignores_existing_teaching_and_other_jobs(self):
+        next_id = str(uuid.uuid4()).upper()
         def publish(_):
-            write(self.path.parent / "new.json", {"id": "next", "mode": "teach", "state": "queued"})
+            write(self.path.parent / (next_id + ".json"), {"id": next_id, "mode": "teach", "state": "queued"})
             write(self.path.parent / "inbox.json", {"id": "other", "mode": "inbox", "state": "queued"})
         with patch("teaching.time.sleep", side_effect=publish):
-            self.assertEqual(teaching.wait_next(), "next")
+            self.assertEqual(teaching.wait_next(), next_id)

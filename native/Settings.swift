@@ -135,7 +135,7 @@ enum SettingsTab: String, CaseIterable {
     alert.messageText = "手把手教 AI"
     let provider = source == .system ? "本机实时听写。" : "将分句录音发送给" + source.title + "转写，可能产生费用。"
     alert.informativeText =
-      "开始后将持续录制整个主屏、鼠标操作和麦克风，直到点击红色停止按钮。请先隐藏敏感内容。" + provider
+      "开始后将持续录制整个主屏、鼠标操作和麦克风，点红色按钮可结束。连续 10 秒无鼠标、键盘操作且没有新转写文字时自动结束。请先隐藏敏感内容。" + provider
       + "录屏、原声和文字保存在本机，结束后由已接入的宿主提炼技能。未接入时保留在任务日志等待学习。"
     let field = NSTextField(string: topic)
     field.frame = NSRect(x: 0, y: 0, width: 340, height: 26)
@@ -163,7 +163,7 @@ enum SettingsTab: String, CaseIterable {
     }
     lesson.onStart = { [weak self] in self?.refreshGlow() }
     let id = try await lesson.run(companion)
-    status = "示教已保存，等待宿主学习。"
+    status = lesson.result
     if showHistory && !quitting { showTasks() }
     return id
   }
