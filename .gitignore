@@ -1,0 +1,14 @@
+.build/
+__pycache__/
+.DS_Store
+output/
+*.mp4
+*.mov
+*.wav
+*.aiff
+*.png
+*.jpg
+*.m4a
+*.dat
+node_modules/
+.playwright-cli/

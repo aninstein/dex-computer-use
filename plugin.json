@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dex-computer-use",
+  "version": "0.1.0",
+  "description": "Host-directed macOS walkthroughs with annotated pointers, diagrams, screen recording and narration.",
+  "license": "MIT",
+  "repository": "https://github.com/aninstein/dex-computer-use",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Dex Computer Use",
+        "shortDescription": "用指针、画板和语音讲解复杂流程",
+        "category": "Productivity",
+        "defaultPrompt": "探索当前页面，用指针和画板讲清关键判断，预览后录成视频。"
+      }
+    }
+  }
+}

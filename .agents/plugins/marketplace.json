@@ -1,0 +1,12 @@
+{
+  "name": "dex-local",
+  "interface": {"displayName": "Dex"},
+  "plugins": [
+    {
+      "name": "dex-computer-use",
+      "source": {"source":"local","path":"./"},
+      "policy": {"installation":"AVAILABLE","authentication":"ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

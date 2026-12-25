@@ -1,0 +1,8 @@
+{
+  "name": "dex-computer-use",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {"node": ">=20"},
+  "dependencies": {"playwright-core": "1.66.1"}
+}

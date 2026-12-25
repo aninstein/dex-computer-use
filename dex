@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Local entry point for the Dex skills and terminal."""
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from timeline import join_takes, compile_chain, merge, read, write, require
+
+ROOT = Path(__file__).resolve().parent
+
+
+def node():
+    if os.environ.get("DEX_NODE"):
+        return os.environ["DEX_NODE"]
+    root = Path(os.environ.get("NVM_DIR", Path.home() / ".nvm"))
+    candidates = [shutil.which("node"), *sorted(root.glob("versions/node/v*/bin/node"), reverse=True)]
+    for candidate in candidates:
+        if candidate:
+            version = subprocess.check_output([candidate, "--version"], text=True)
+            if int(version.lstrip("v").split(".")[0]) >= 20:
+                return candidate
+    raise ValueError("浏览器 case 需要 Node.js 20+，可以用 DEX_NODE 指定")
+
+
+def build():
+    sources = sorted((ROOT / "native").glob("*.swift"))
+    binary = ROOT / ".build/dex-stage"
+    binary.parent.mkdir(exist_ok=True)
+    if not binary.exists() or any(p.stat().st_mtime > binary.stat().st_mtime for p in sources):
+        with tempfile.TemporaryDirectory(dir=binary.parent) as tmp:
+            target = Path(tmp) / "stage"
+            subprocess.run(["xcrun", "swiftc", "-target", platform.machine() + "-apple-macos15.0",
+                            *sources, "-o", target], check=True)
+            target.replace(binary)
+    return binary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("build")
+    web = commands.add_parser("web")
+    web.add_argument("case", type=Path)
+    web.add_argument("directory", type=Path)
+    web.add_argument("--headed", action="store_true")
+    commands.add_parser("explore").add_argument("directory", type=Path)
+    draft = commands.add_parser("draft")
+    draft.add_argument("destination", type=Path)
+    draft.add_argument("frames", nargs="+", type=Path)
+    for name in ("check", "preview", "record", "produce"):
+        p = commands.add_parser(name)
+        p.add_argument("file", type=Path)
+        if name != "check":
+            p.add_argument("--switch", action="store_true", help="activate named running applications")
+        if name in ("record", "produce"):
+            p.add_argument("directory", type=Path)
+            p.add_argument("--control", action="store_true", help="allow verified physical clicks")
+            p.add_argument("--desktop", action="store_true", help="allow primary display capture")
+    join = commands.add_parser("join")
+    join.add_argument("directory", type=Path)
+    join.add_argument("takes", type=Path, nargs="+")
+    m = commands.add_parser("merge")
+    m.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    action = args.action
+    if action == "web":
+        require((ROOT / "node_modules/playwright-core/package.json").exists(),
+                f"请先在 {ROOT} 执行 npm ci --ignore-scripts")
+        cmd = [node(), ROOT / "browser.mjs", args.case, args.directory]
+        subprocess.run(cmd + (["--headed"] if args.headed else []), check=True)
+        compile_chain((args.directory / "lesson.json").resolve())
+        return
+    if action == "build":
+        print(build())
+        return
+    if action == "draft":
+        pages, steps = {}, []
+        for n, folder in enumerate(args.frames, 1):
+            frame = read(folder / "frame.json")
+            image = (folder / "page.png").resolve(strict=True)
+            name = f"page{n}"
+            pages[name] = {"kind": "image", "image": os.path.relpath(image, args.destination.parent)}
+            steps.append({"page": name, "seconds": 4, "say": "", "note": frame["bundle"]})
+        write(args.destination, {"version": 1, "title": "讲解草稿", "pages": pages, "steps": steps})
+        return
+    if action == "explore":
+        binary = build()
+        args.directory.mkdir(parents=True)
+        subprocess.run([binary, action, args.directory.resolve()], check=True)
+        return
+    if action == "join":
+        join_takes(args.directory.resolve(), [path.resolve() for path in args.takes])
+        return
+    if action == "merge":
+        merge(args.directory.resolve())
+        return
+
+    plan = compile_chain(args.file.resolve())
+    desktop = any(plan["pages"][s["page"]]["kind"] == "desktop" for s in plan["steps"])
+    clicks = [i for i, s in enumerate(plan["steps"], 1) if "click" in s]
+    apps = list(dict.fromkeys(s["app"] for s in plan["steps"] if "app" in s))
+    print(json.dumps({"apps": apps, "steps": len(plan["steps"]), "desktop": desktop, "clickSteps": clicks,
+                      "seconds": round(sum(s["seconds"] for s in plan["steps"]), 3),
+                      "voiced": sum("audio" in s for s in plan["steps"])}), flush=True)
+    if action == "check":
+        return
+    require(not apps or args.switch, "跨应用步骤需要 --switch")
+    switch = ["--switch"] if args.switch else []
+    binary = build()
+    if action == "preview":
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "chain.json", plan)
+            subprocess.run([binary, "preview", tmp] + switch, check=True)
+        return
+    require(not desktop or args.desktop, "主屏录制需要 --desktop")
+    require(not clicks or args.control, "真实点击需要 --control，预览不会点击")
+    folder = args.directory.resolve()
+    folder.mkdir(parents=True)
+    for n, step in enumerate(plan["steps"]):
+        if "audio" in step:
+            source = Path(step["audio"])
+            target = folder / f"voice-{n}{source.suffix}"
+            shutil.copyfile(source, target)
+            step["audio"] = target.name
+    write(folder / "chain.json", plan)
+    subprocess.run([binary, "record", folder] + switch + (["--control"] if args.control else []), check=True)
+    if action == "produce":
+        merge(folder)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"Dex: {exc}")
